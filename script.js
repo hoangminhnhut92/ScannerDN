@@ -1,7 +1,7 @@
 "use strict";
 
 // Mọi dữ liệu chỉ nằm trong RAM, không ghi vào bộ nhớ lâu dài.
-const OPENCV_URL = "https://docs.opencv.org/4.7.0/opencv.js";
+const OPENCV_URL = "https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js";
 const pages = []; // { url, thumbUrl, resultUrl, corners, detected }
 let selected = null;
 let showOriginal = false;
@@ -12,7 +12,7 @@ let cvReady = null;
 const $ = (id) => document.getElementById(id);
 const list = $("pages");
 const preview = $("preview");
-const NOTE = `${$("note").textContent} Phiên bản 3.`;
+const NOTE = `${$("note").textContent} Phiên bản 4.`;
 $("note").textContent = NOTE;
 
 /* ===== Tải OpenCV khi cần ===== */
