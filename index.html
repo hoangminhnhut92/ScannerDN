@@ -10,27 +10,31 @@
 </head>
 
 <body>
-  <div id="hero">
-    <h1>ScannerDN</h1>
-    <h2>Ảnh được xử lý ngay trên thiết bị của bạn</h2>
-  </div>
-  <div id="content">
-    <div id="demo">
-      <div id="demo-images">
-        <label class="pick">
-          Chọn ảnh
+  <main>
+    <header>
+      <h1>ScannerDN</h1>
+      <p id="status" role="status">Sẵn sàng</p>
+    </header>
+    <section id="card">
+      <div class="row">
+        <label class="btn red">
+          + Chọn ảnh
           <input type="file" id="file-input" accept="image/*" multiple />
         </label>
-        <ol id="pages"></ol>
+        <span id="count" class="muted">Chưa có trang nào</span>
       </div>
-      <div id="arrow"></div>
-      <div id="demo-result">
-        <p id="empty">Chọn một hoặc nhiều ảnh tài liệu để bắt đầu</p>
+      <div id="stage">
+        <p id="empty" class="muted">Ảnh tài liệu sẽ xuất hiện tại đây. Bạn có thể chọn một hoặc nhiều ảnh cùng lúc.</p>
         <img id="preview" alt="Trang đang chọn" hidden />
       </div>
-    </div>
-    <p id="status" role="status"></p>
-  </div>
+      <ol id="pages" hidden></ol>
+      <div class="row between">
+        <button type="button" id="clear" class="btn blue" disabled>Xóa tất cả</button>
+        <button type="button" id="theme" class="btn plain">Giao diện: Sáng</button>
+      </div>
+      <p id="note" class="muted small">Ảnh được xử lý trên thiết bị của bạn, không gửi lên máy chủ.</p>
+    </section>
+  </main>
   <script src="script.js"></script>
 </body>
 

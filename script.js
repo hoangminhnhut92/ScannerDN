@@ -8,6 +8,7 @@ let queue = Promise.resolve();
 const $ = (id) => document.getElementById(id);
 const list = $("pages");
 const preview = $("preview");
+const NOTE = $("note").textContent;
 
 function loadImage(url) {
   return new Promise((resolve, reject) => {
@@ -23,7 +24,7 @@ async function createPage(file) {
   const url = URL.createObjectURL(file);
   try {
     const img = await loadImage(url);
-    const scale = Math.min(1, 280 / Math.max(img.naturalWidth, img.naturalHeight));
+    const scale = Math.min(1, 240 / Math.max(img.naturalWidth, img.naturalHeight));
     const canvas = document.createElement("canvas");
     canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -40,6 +41,7 @@ async function createPage(file) {
 
 async function addFiles(files) {
   const failed = [];
+  $("note").textContent = NOTE;
   for (const [i, file] of files.entries()) {
     $("status").textContent = `Đang tải ảnh ${i + 1}/${files.length}…`;
     try {
@@ -51,12 +53,13 @@ async function addFiles(files) {
       failed.push(file.name);
     }
   }
-  $("status").textContent = failed.length
-    ? `Không mở được: ${failed.join(", ")}. Hãy dùng ảnh JPG hoặc PNG.`
-    : "";
+  $("status").textContent = "Sẵn sàng";
+  if (failed.length) {
+    $("note").textContent = `Không mở được: ${failed.join(", ")}. Hãy dùng ảnh JPG hoặc PNG.`;
+  }
 }
 
-function button(text, label, onClick, disabled) {
+function button(text, label, onClick, disabled = false) {
   const el = document.createElement("button");
   el.type = "button";
   el.textContent = text;
@@ -67,6 +70,11 @@ function button(text, label, onClick, disabled) {
   return el;
 }
 
+function release(page) {
+  URL.revokeObjectURL(page.url);
+  URL.revokeObjectURL(page.thumbUrl);
+}
+
 function move(index, step) {
   [pages[index], pages[index + step]] = [pages[index + step], pages[index]];
   render();
@@ -74,30 +82,26 @@ function move(index, step) {
 
 function remove(index) {
   const [page] = pages.splice(index, 1);
-  URL.revokeObjectURL(page.url);
-  URL.revokeObjectURL(page.thumbUrl);
+  release(page);
   if (selected === page) selected = pages[index] || pages[index - 1] || null;
   render();
 }
 
 function render() {
   list.replaceChildren(...pages.map((page, i) => {
-    const thumb = button("", `Xem trang ${i + 1}`, () => { selected = page; render(); }, false);
-    thumb.className = "image-container" + (page === selected ? " selected" : "");
+    const thumb = button("", `Xem trang ${i + 1}`, () => { selected = page; render(); });
+    thumb.className = "thumb" + (page === selected ? " selected" : "");
     const img = document.createElement("img");
     img.src = page.thumbUrl;
     img.alt = "";
     thumb.append(img);
 
-    const number = document.createElement("span");
-    number.textContent = `Trang ${i + 1}`;
     const actions = document.createElement("div");
     actions.className = "actions";
     actions.append(
-      number,
-      button("↑", "Đưa lên trước", () => move(i, -1), i === 0),
-      button("↓", "Đưa ra sau", () => move(i, 1), i === pages.length - 1),
-      button("✕", "Xóa trang", () => remove(i), false),
+      button("←", "Đưa lên trước", () => move(i, -1), i === 0),
+      button("✕", "Xóa trang", () => remove(i)),
+      button("→", "Đưa ra sau", () => move(i, 1), i === pages.length - 1),
     );
 
     const item = document.createElement("li");
@@ -105,7 +109,12 @@ function render() {
     return item;
   }));
 
+  list.hidden = !pages.length;
   $("empty").hidden = !!selected;
+  $("clear").disabled = !pages.length;
+  $("count").textContent = pages.length
+    ? `Trang ${pages.indexOf(selected) + 1}/${pages.length}`
+    : "Chưa có trang nào";
   preview.hidden = !selected;
   if (selected) preview.src = selected.url;
   else preview.removeAttribute("src");
@@ -115,4 +124,19 @@ $("file-input").addEventListener("change", (event) => {
   const files = [...event.target.files];
   event.target.value = ""; // cho phép chọn lại cùng một ảnh
   queue = queue.then(() => addFiles(files));
+});
+
+$("clear").addEventListener("click", () => {
+  if (!confirm("Xóa tất cả các trang?")) return;
+  pages.splice(0).forEach(release);
+  selected = null;
+  $("note").textContent = NOTE;
+  render();
+});
+
+// Không lưu lựa chọn giao diện: tải lại trang sẽ về giao diện Sáng.
+$("theme").addEventListener("click", () => {
+  const dark = document.documentElement.dataset.theme !== "dark";
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $("theme").textContent = `Giao diện: ${dark ? "Tối" : "Sáng"}`;
 });
