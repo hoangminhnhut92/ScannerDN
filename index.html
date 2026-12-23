@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="vi">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ScannerDN - Quét tài liệu trên trình duyệt</title>
+  <meta name="description" content="Quét tài liệu ngay trên thiết bị, ảnh không được gửi đi đâu." />
+  <link rel="stylesheet" href="index.css" />
+</head>
+
+<body>
+  <div id="hero">
+    <h1>ScannerDN</h1>
+    <h2>Ảnh được xử lý ngay trên thiết bị của bạn</h2>
+  </div>
+  <div id="content">
+    <div id="demo">
+      <div id="demo-images">
+        <label class="pick">
+          Chọn ảnh
+          <input type="file" id="file-input" accept="image/*" multiple />
+        </label>
+        <ol id="pages"></ol>
+      </div>
+      <div id="arrow"></div>
+      <div id="demo-result">
+        <p id="empty">Chọn một hoặc nhiều ảnh tài liệu để bắt đầu</p>
+        <img id="preview" alt="Trang đang chọn" hidden />
+      </div>
+    </div>
+    <p id="status" role="status"></p>
+  </div>
+  <script src="script.js"></script>
+</body>
+
+</html>

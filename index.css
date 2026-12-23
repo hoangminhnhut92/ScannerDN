@@ -1,0 +1,89 @@
+@import url("https://fonts.googleapis.com/css?family=Lato:300,400,700");
+
+html, body { margin: 0; font-family: "Lato", sans-serif; }
+
+#hero {
+  background: #14162b url("images/galaxy.webp") center / cover;
+  text-align: center;
+  color: white;
+  padding: 28px 20px;
+}
+#hero h1 { margin: 0; }
+#hero h2 { font-weight: 300; font-size: 17px; margin: 8px 0 0; }
+
+#content { max-width: 900px; margin: 30px auto 0; padding: 0 20px 30px; }
+
+#demo { display: flex; }
+#demo-images { width: 170px; flex-shrink: 0; }
+
+.pick {
+  display: block;
+  padding: 11px 16px;
+  margin-bottom: 16px;
+  border-radius: 8px;
+  background: #1e85ff;
+  color: white;
+  text-align: center;
+  cursor: pointer;
+}
+.pick input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.pick:focus-within { outline: 3px solid #0b4f9e; }
+
+#pages { list-style: none; margin: 0; padding: 6px; max-height: 60vh; overflow: auto; }
+#pages li { margin-bottom: 16px; }
+
+.image-container {
+  display: block;
+  width: 140px;
+  height: 140px;
+  padding: 0;
+  border: 1px solid #ddd;
+  border-radius: 5px;
+  background: #f7f7f7;
+  cursor: pointer;
+}
+.image-container.selected { box-shadow: 0 0 0 4px #1e85ff; }
+.image-container img { width: 100%; height: 100%; object-fit: contain; }
+
+.actions { display: flex; align-items: center; gap: 4px; margin-top: 8px; width: 140px; }
+.actions span { flex: 1; font-size: 14px; }
+.actions button {
+  width: 32px;
+  height: 32px;
+  border: 1px solid #ccc;
+  border-radius: 5px;
+  background: white;
+  cursor: pointer;
+}
+.actions button:disabled { opacity: 0.35; cursor: default; }
+
+#arrow { margin: 16px; display: flex; align-items: center; }
+#arrow::before { content: "\2192"; font-size: 35px; }
+
+#demo-result {
+  flex: 1;
+  min-width: 0;
+  min-height: 60vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 3px solid #ededed;
+  border-radius: 5px;
+  background: #f7f7f7;
+  padding: 20px;
+  box-sizing: border-box;
+  text-align: center;
+}
+#preview { max-width: 100%; max-height: 70vh; }
+[hidden] { display: none !important; }
+#status { min-height: 1.4em; }
+
+@media (max-width: 600px) {
+  #demo { display: block; }
+  #demo-images { width: auto; }
+  #pages { display: flex; gap: 14px; overflow-x: auto; }
+  #pages li { flex-shrink: 0; margin: 0; }
+  #arrow { justify-content: center; margin: 8px; }
+  #arrow::before { content: "\2193"; }
+  #demo-result { min-height: 320px; padding: 10px; }
+}
