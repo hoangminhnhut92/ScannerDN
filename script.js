@@ -1,22 +1,41 @@
 "use strict";
 
 // Mọi dữ liệu chỉ nằm trong RAM, không ghi vào bộ nhớ lâu dài.
-const pages = []; // { file, url, thumbUrl, resultUrl, corners, done }; corners theo tỷ lệ 0..1
-let selected = null;
-let queue = Promise.resolve();
-let editing = false;
-let cvReady = null;
-const scanner = new jscanify();
-const MAX_SIDE = 2400; // giới hạn kích thước khi xử lý để không tràn RAM trên điện thoại
 const OPENCV_URL = "https://docs.opencv.org/4.7.0/opencv.js";
-const KEYS = ["topLeftCorner", "topRightCorner", "bottomRightCorner", "bottomLeftCorner"];
-const FULL = [[0, 0], [1, 0], [1, 1], [0, 1]];
+const pages = []; // { url, thumbUrl, resultUrl, corners, detected }
+let selected = null;
+let showOriginal = false;
+let queue = Promise.resolve();
+let session = 0; // tăng lên khi "Xóa tất cả" để dừng việc đang chạy
+let cvReady = null;
 
 const $ = (id) => document.getElementById(id);
 const list = $("pages");
 const preview = $("preview");
 const NOTE = $("note").textContent;
 
+/* ===== Tải OpenCV khi cần ===== */
+function loadOpenCV() {
+  cvReady = cvReady || new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    const started = Date.now();
+    const fail = () => { script.remove(); cvReady = null; reject(new Error("opencv")); };
+    const wait = () => {
+      if (window.cv instanceof Promise) window.cv.then((module) => { window.cv = module; });
+      // Không resolve kèm cv: đối tượng này có "then" và sẽ gây treo.
+      if (window.cv && window.cv.Mat) resolve();
+      else if (Date.now() - started > 90000) fail();
+      else setTimeout(wait, 100);
+    };
+    script.src = OPENCV_URL;
+    script.onload = wait;
+    script.onerror = fail;
+    document.head.append(script);
+  });
+  return cvReady;
+}
+
+/* ===== Ảnh và canvas ===== */
 function loadImage(url) {
   return new Promise((resolve, reject) => {
     const img = new Image();
@@ -26,7 +45,7 @@ function loadImage(url) {
   });
 }
 
-function drawScaled(source, maxSide) {
+function toCanvas(source, maxSide) {
   const w = source.naturalWidth || source.width;
   const h = source.naturalHeight || source.height;
   const scale = Math.min(1, maxSide / Math.max(w, h));
@@ -37,156 +56,182 @@ function drawScaled(source, maxSide) {
   return canvas;
 }
 
-function free(canvas) {
+function freeCanvas(canvas) {
   canvas.width = canvas.height = 0;
 }
 
-async function toUrl(canvas, quality) {
+async function toJpegUrl(canvas, quality) {
   const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
-  if (!blob) throw new Error("toBlob");
+  if (!blob) throw new Error("jpeg");
   return URL.createObjectURL(blob);
 }
 
-// Ảnh thu nhỏ giúp danh sách nhiều trang không tốn RAM.
-async function makeThumb(source) {
-  const canvas = drawScaled(source, 240);
+/* ===== Nhận diện và nắn phối cảnh (phát triển từ jscanify, giấy phép MIT,
+   (c) ColonelParrot and other contributors) ===== */
+
+// Sắp 4 điểm theo thứ tự: trên trái, trên phải, dưới phải, dưới trái.
+function orderCorners(points) {
+  const cx = points.reduce((sum, p) => sum + p.x, 0) / 4;
+  const cy = points.reduce((sum, p) => sum + p.y, 0) / 4;
+  const sorted = [...points].sort(
+    (a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
+  let first = 0;
+  sorted.forEach((p, i) => { if (p.x + p.y < sorted[first].x + sorted[first].y) first = i; });
+  return sorted.map((_, i) => sorted[(first + i) % 4]);
+}
+
+// Trả về 4 góc theo tỷ lệ 0..1, hoặc null nếu không tìm được.
+function detectCorners(canvas) {
+  const mats = [];
+  const keep = (mat) => { mats.push(mat); return mat; };
   try {
-    return await toUrl(canvas, 0.8);
+    const src = keep(cv.imread(canvas));
+    const gray = keep(new cv.Mat());
+    cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+    cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
+    const total = src.cols * src.rows;
+    const kernel = keep(cv.Mat.ones(3, 3, cv.CV_8U));
+    const passes = [
+      (out) => { cv.Canny(gray, out, 50, 150); cv.dilate(out, out, kernel); },
+      (out) => { cv.threshold(gray, out, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU); },
+    ];
+
+    for (const pass of passes) {
+      const binary = keep(new cv.Mat());
+      pass(binary);
+      const contours = keep(new cv.MatVector());
+      const hierarchy = keep(new cv.Mat());
+      cv.findContours(binary, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
+
+      let best = null;
+      let bestArea = total * 0.15;
+      for (let i = 0; i < contours.size(); i++) {
+        const contour = keep(contours.get(i));
+        const hull = keep(new cv.Mat());
+        cv.convexHull(contour, hull);
+        const approx = keep(new cv.Mat());
+        cv.approxPolyDP(hull, approx, 0.02 * cv.arcLength(hull, true), true);
+        if (approx.rows !== 4) continue;
+        const area = cv.contourArea(approx);
+        if (area > bestArea && area < total * 0.98) {
+          bestArea = area;
+          best = [0, 1, 2, 3].map((k) => ({
+            x: approx.data32S[k * 2] / src.cols,
+            y: approx.data32S[k * 2 + 1] / src.rows,
+          }));
+        }
+      }
+      if (best) return orderCorners(best);
+    }
+    return null;
   } finally {
-    free(canvas);
+    mats.forEach((mat) => mat.delete());
   }
 }
 
+// Kích thước kết quả suy ra từ độ dài các cạnh.
+function warp(canvas, corners) {
+  const p = corners.map((c) => ({ x: c.x * canvas.width, y: c.y * canvas.height }));
+  const length = (a, b) => Math.hypot(p[a].x - p[b].x, p[a].y - p[b].y);
+  const width = Math.max(1, Math.round(Math.max(length(0, 1), length(3, 2))));
+  const height = Math.max(1, Math.round(Math.max(length(0, 3), length(1, 2))));
+  const mats = [];
+  const keep = (mat) => { mats.push(mat); return mat; };
+  try {
+    const src = keep(cv.imread(canvas));
+    const dst = keep(new cv.Mat());
+    const from = keep(cv.matFromArray(4, 1, cv.CV_32FC2, p.flatMap((c) => [c.x, c.y])));
+    const to = keep(cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, width, 0, width, height, 0, height]));
+    const matrix = keep(cv.getPerspectiveTransform(from, to));
+    cv.warpPerspective(src, dst, matrix, new cv.Size(width, height),
+      cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
+    const out = document.createElement("canvas");
+    cv.imshow(out, dst);
+    return out;
+  } finally {
+    mats.forEach((mat) => mat.delete());
+  }
+}
+
+/* ===== Nhập và xử lý ===== */
 async function createPage(file) {
   const url = URL.createObjectURL(file);
   try {
-    const thumbUrl = await makeThumb(await loadImage(url));
-    return { file, url, thumbUrl, resultUrl: null, corners: FULL.map(([x, y]) => ({ x, y })), done: false };
+    const thumb = toCanvas(await loadImage(url), 240);
+    const thumbUrl = await toJpegUrl(thumb, 0.8);
+    freeCanvas(thumb);
+    return { url, thumbUrl, resultUrl: null, corners: null, detected: false };
   } catch (error) {
     URL.revokeObjectURL(url);
     throw error;
   }
 }
 
-// Chỉ tải OpenCV khi cần. Lỗi mạng trả về false, lần sau thử lại.
-function loadCV() {
-  cvReady = cvReady || new Promise((resolve) => {
-    const script = document.createElement("script");
-    const start = Date.now();
-    const fail = () => { cvReady = null; script.remove(); resolve(false); };
-    const check = () => {
-      if (window.cv && window.cv.Mat) resolve(true);
-      else if (Date.now() - start > 60000) fail();
-      else setTimeout(check, 100);
-    };
-    if (window.cv) return check();
-    script.src = OPENCV_URL;
-    script.async = true;
-    script.onerror = fail;
-    script.onload = check;
-    document.head.append(script);
-  });
-  return cvReady;
-}
-
-// Tự tính kích thước đầu ra từ 4 góc; gần tỷ lệ A4 thì lấy đúng A4.
-function outputSize(c) {
-  const len = (a, b) => Math.hypot(c[a].x - c[b].x, c[a].y - c[b].y);
-  let w = Math.max(len(KEYS[0], KEYS[1]), len(KEYS[3], KEYS[2]));
-  let h = Math.max(len(KEYS[0], KEYS[3]), len(KEYS[1], KEYS[2]));
-  const ratio = Math.max(w, h) / Math.min(w, h);
-  if (Math.abs(ratio / Math.SQRT2 - 1) < 0.06) {
-    if (h >= w) h = w * Math.SQRT2;
-    else w = h * Math.SQRT2;
-  }
-  const scale = Math.min(1, MAX_SIDE / Math.max(w, h));
-  return [Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale))];
-}
-
-// detect = true: tự tìm góc; false: dùng góc người dùng đã kéo.
-async function processPage(page, detect) {
-  const ready = await loadCV();
-  if (!pages.includes(page)) return;
-  if (!ready) {
-    $("note").textContent = "Không tải được bộ xử lý ảnh, đang giữ ảnh gốc. Kiểm tra mạng rồi kéo một góc để thử lại.";
-    return;
-  }
-  const canvas = drawScaled(await loadImage(page.url), MAX_SIDE);
+async function processPage(page) {
+  const source = toCanvas(await loadImage(page.url), 2000);
+  const small = toCanvas(source, 800);
   let result = null;
+  let thumb = null;
   try {
-    const { width, height } = canvas;
-    if (detect) {
-      const small = drawScaled(canvas, 800);
-      const mat = cv.imread(small);
-      try {
-        const found = scanner.findCorners(mat);
-        if (found) page.corners = KEYS.map((k) => ({ x: found[k].x / small.width, y: found[k].y / small.height }));
-        else $("note").textContent = `Trang ${pages.indexOf(page) + 1}: chưa nhận được góc, bấm "Sửa góc" để chỉnh tay.`;
-      } finally {
-        mat.delete();
-        free(small);
-      }
-    }
-    const isFull = page.corners.every((p, i) => p.x === FULL[i][0] && p.y === FULL[i][1]);
-    let resultUrl = null;
-    let thumbUrl;
-    if (isFull) {
-      thumbUrl = await makeThumb(canvas);
-    } else {
-      const corners = Object.fromEntries(KEYS.map((k, i) => [k, { x: page.corners[i].x * width, y: page.corners[i].y * height }]));
-      result = scanner.extractPaper(canvas, ...outputSize(corners), corners);
-      thumbUrl = await makeThumb(result);
-      resultUrl = await toUrl(result, 0.92);
-    }
-    // Trang có thể đã bị xóa trong lúc xử lý.
-    if (!pages.includes(page)) {
+    const corners = detectCorners(small);
+    page.detected = !!corners;
+    // Không tìm được: lấy 4 mép ảnh, sẽ kéo chỉnh tay ở giai đoạn 4.
+    page.corners = corners || [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
+    result = corners ? warp(source, page.corners) : source;
+    thumb = toCanvas(result, 240);
+    const resultUrl = await toJpegUrl(result, 0.9);
+    const thumbUrl = await toJpegUrl(thumb, 0.8);
+    if (!pages.includes(page)) { // trang đã bị xóa trong lúc xử lý
+      URL.revokeObjectURL(resultUrl);
       URL.revokeObjectURL(thumbUrl);
-      if (resultUrl) URL.revokeObjectURL(resultUrl);
       return;
     }
     URL.revokeObjectURL(page.thumbUrl);
-    if (page.resultUrl) URL.revokeObjectURL(page.resultUrl);
-    Object.assign(page, { thumbUrl, resultUrl });
+    Object.assign(page, { resultUrl, thumbUrl });
   } finally {
-    free(canvas);
-    if (result) free(result);
+    [source, small, result, thumb].forEach((c) => c && freeCanvas(c));
   }
 }
 
-async function runProcess(page, detect) {
-  if (!pages.includes(page)) return;
-  try {
-    await processPage(page, detect);
-  } catch (error) {
-    console.warn(error);
-    $("note").textContent = "Chưa xử lý được ảnh này. Bạn vẫn có thể sửa góc bằng tay.";
-  }
-  page.done = true;
-  render();
-}
-
-async function addFiles(files) {
+async function addFiles(files, mySession) {
   const failed = [];
+  const unprocessed = [];
   $("note").textContent = NOTE;
   for (const [i, file] of files.entries()) {
-    $("status").textContent = `Đang xử lý ảnh ${i + 1}/${files.length}…`;
+    if (mySession !== session) return;
+    const step = `${i + 1}/${files.length}`;
+    let page;
     try {
-      const page = await createPage(file);
-      pages.push(page);
-      selected = selected || page;
-      render();
-      await new Promise((resolve) => setTimeout(resolve, 30)); // cho giao diện kịp vẽ
-      await runProcess(page, true);
+      $("status").textContent = `Đang tải ảnh ${step}…`;
+      page = await createPage(file);
     } catch {
       failed.push(file.name);
+      continue;
     }
+    if (mySession !== session) { release(page); return; }
+    pages.push(page);
+    selected = selected || page;
+    render();
+    try {
+      $("status").textContent = `Đang chuẩn bị bộ xử lý…`;
+      await loadOpenCV();
+      $("status").textContent = `Đang xử lý ảnh ${step}…`;
+      await new Promise((resolve) => setTimeout(resolve, 30)); // cho giao diện kịp vẽ
+      if (pages.includes(page)) await processPage(page);
+    } catch (error) {
+      console.error(error);
+      if (pages.includes(page)) unprocessed.push(file.name);
+    }
+    render();
   }
   $("status").textContent = "Sẵn sàng";
-  if (failed.length) {
-    $("note").textContent = `Không mở được: ${failed.join(", ")}. Hãy dùng ảnh JPG hoặc PNG.`;
-  }
+  const messages = [];
+  if (failed.length) messages.push(`Không mở được: ${failed.join(", ")}. Hãy dùng ảnh JPG hoặc PNG.`);
+  if (unprocessed.length) messages.push(`Chưa xử lý được: ${unprocessed.join(", ")}. Kiểm tra mạng rồi thêm lại.`);
+  if (messages.length) $("note").textContent = messages.join(" ");
 }
 
+/* ===== Danh sách trang ===== */
 function button(text, label, onClick, disabled = false) {
   const el = document.createElement("button");
   el.type = "button";
@@ -199,9 +244,13 @@ function button(text, label, onClick, disabled = false) {
 }
 
 function release(page) {
-  URL.revokeObjectURL(page.url);
-  URL.revokeObjectURL(page.thumbUrl);
-  if (page.resultUrl) URL.revokeObjectURL(page.resultUrl);
+  [page.url, page.thumbUrl, page.resultUrl].forEach((u) => u && URL.revokeObjectURL(u));
+}
+
+function select(page) {
+  selected = page;
+  showOriginal = false;
+  render();
 }
 
 function move(index, step) {
@@ -212,13 +261,13 @@ function move(index, step) {
 function remove(index) {
   const [page] = pages.splice(index, 1);
   release(page);
-  if (selected === page) selected = pages[index] || pages[index - 1] || null;
-  render();
+  if (selected === page) select(pages[index] || pages[index - 1] || null);
+  else render();
 }
 
 function render() {
   list.replaceChildren(...pages.map((page, i) => {
-    const thumb = button("", `Xem trang ${i + 1}`, () => { selected = page; render(); });
+    const thumb = button("", `Xem trang ${i + 1}`, () => select(page));
     thumb.className = "thumb" + (page === selected ? " selected" : "");
     const img = document.createElement("img");
     img.src = page.thumbUrl;
@@ -241,110 +290,38 @@ function render() {
   list.hidden = !pages.length;
   $("empty").hidden = !!selected;
   $("clear").disabled = !pages.length;
-  $("count").textContent = pages.length
-    ? `Trang ${pages.indexOf(selected) + 1}/${pages.length}`
-    : "Chưa có trang nào";
-  preview.hidden = !selected;
-  if (selected) preview.src = selected.resultUrl || selected.url;
-  else preview.removeAttribute("src");
-  renderEditor();
-}
-
-const handles = ["trên trái", "trên phải", "dưới phải", "dưới trái"].map((name, i) => {
-  const el = button("", `Góc ${name}`, () => {});
-  el.className = "handle";
-  let dragging = null;
-  let moved = false;
-  el.addEventListener("pointerdown", (event) => {
-    dragging = selected;
-    moved = false;
-    el.setPointerCapture(event.pointerId);
-  });
-  el.addEventListener("pointermove", (event) => {
-    if (!dragging || dragging !== selected) return;
-    const box = $("editor").getBoundingClientRect();
-    const clamp = (v) => Math.min(1, Math.max(0, v));
-    dragging.corners[i] = { x: clamp((event.clientX - box.left) / box.width), y: clamp((event.clientY - box.top) / box.height) };
-    moved = true;
-    drawCorners();
-  });
-  const end = () => {
-    const page = dragging;
-    dragging = null;
-    if (!page || !moved) return;
-    if (!isConvex(page.corners)) {
-      $("note").textContent = "4 góc đang bị chéo nhau, hãy kéo lại cho thành hình tứ giác.";
-      return;
-    }
-    $("note").textContent = NOTE;
-    queue = queue.then(() => runProcess(page, false));
-  };
-  el.addEventListener("pointerup", end);
-  el.addEventListener("pointercancel", end);
-  $("editor").append(el);
-  return el;
-});
-
-function isConvex(c) {
-  const turns = c.map((a, i) => {
-    const b = c[(i + 1) % 4];
-    const d = c[(i + 2) % 4];
-    return (b.x - a.x) * (d.y - b.y) - (b.y - a.y) * (d.x - b.x);
-  });
-  return turns.every((t) => t > 0) || turns.every((t) => t < 0);
-}
-
-function drawCorners() {
-  $("outline").setAttribute("points", selected.corners.map((p) => `${p.x},${p.y}`).join(" "));
-  selected.corners.forEach((p, i) => {
-    handles[i].style.left = `${p.x * 100}%`;
-    handles[i].style.top = `${p.y * 100}%`;
-  });
-}
-
-async function renderEditor() {
-  if (!selected) editing = false;
-  const show = editing && selected.done;
-  $("edit").disabled = !selected || !selected.done;
-  $("edit").textContent = editing ? "Xem kết quả" : "Sửa góc";
-  $("editor").hidden = !show;
-  preview.hidden = !selected || show;
-  if (!show) return;
-  const page = selected;
-  const source = $("source");
-  if (source.getAttribute("src") !== page.url) source.src = page.url;
-  try {
-    await source.decode();
-  } catch {
-    return;
+  let info = "Chưa có trang nào";
+  if (selected) {
+    info = `Trang ${pages.indexOf(selected) + 1}/${pages.length}`;
+    if (selected.resultUrl && !selected.detected) info += " · Không nhận được góc, giữ ảnh gốc";
   }
-  if (page !== selected) return;
-  // Khung chỉnh góc khớp đúng tỷ lệ ảnh để tọa độ không bị lệch.
-  const stage = $("stage");
-  const scale = Math.min((stage.clientWidth - 32) / source.naturalWidth, (stage.clientHeight - 32) / source.naturalHeight);
-  $("editor").style.width = `${source.naturalWidth * scale}px`;
-  $("editor").style.height = `${source.naturalHeight * scale}px`;
-  drawCorners();
+  $("count").textContent = info;
+  $("view").hidden = !(selected && selected.resultUrl && selected.detected);
+  $("view").textContent = showOriginal ? "Xem kết quả" : "Xem ảnh gốc";
+  preview.hidden = !selected;
+  if (selected) preview.src = (!showOriginal && selected.resultUrl) || selected.url;
+  else preview.removeAttribute("src");
 }
-
-$("edit").addEventListener("click", () => {
-  editing = !editing;
-  render();
-});
-window.addEventListener("resize", renderEditor);
 
 $("file-input").addEventListener("change", (event) => {
   const files = [...event.target.files];
+  const mySession = session;
   event.target.value = ""; // cho phép chọn lại cùng một ảnh
-  queue = queue.then(() => addFiles(files));
+  queue = queue.then(() => addFiles(files, mySession));
+});
+
+$("view").addEventListener("click", () => {
+  showOriginal = !showOriginal;
+  render();
 });
 
 $("clear").addEventListener("click", () => {
   if (!confirm("Xóa tất cả các trang?")) return;
+  session++;
   pages.splice(0).forEach(release);
-  selected = null;
+  $("status").textContent = "Sẵn sàng";
   $("note").textContent = NOTE;
-  render();
+  select(null);
 });
 
 // Không lưu lựa chọn giao diện: tải lại trang sẽ về giao diện Sáng.
