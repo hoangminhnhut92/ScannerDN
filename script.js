@@ -1,9 +1,16 @@
 "use strict";
 
 // Mọi dữ liệu chỉ nằm trong RAM, không ghi vào bộ nhớ lâu dài.
-const pages = []; // { file, url, thumbUrl }
+const pages = []; // { file, url, thumbUrl, resultUrl, corners, done }; corners theo tỷ lệ 0..1
 let selected = null;
 let queue = Promise.resolve();
+let editing = false;
+let cvReady = null;
+const scanner = new jscanify();
+const MAX_SIDE = 2400; // giới hạn kích thước khi xử lý để không tràn RAM trên điện thoại
+const OPENCV_URL = "https://docs.opencv.org/4.7.0/opencv.js";
+const KEYS = ["topLeftCorner", "topRightCorner", "bottomRightCorner", "bottomLeftCorner"];
+const FULL = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 const $ = (id) => document.getElementById(id);
 const list = $("pages");
@@ -19,36 +26,157 @@ function loadImage(url) {
   });
 }
 
+function drawScaled(source, maxSide) {
+  const w = source.naturalWidth || source.width;
+  const h = source.naturalHeight || source.height;
+  const scale = Math.min(1, maxSide / Math.max(w, h));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(w * scale));
+  canvas.height = Math.max(1, Math.round(h * scale));
+  canvas.getContext("2d").drawImage(source, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+function free(canvas) {
+  canvas.width = canvas.height = 0;
+}
+
+async function toUrl(canvas, quality) {
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+  if (!blob) throw new Error("toBlob");
+  return URL.createObjectURL(blob);
+}
+
 // Ảnh thu nhỏ giúp danh sách nhiều trang không tốn RAM.
+async function makeThumb(source) {
+  const canvas = drawScaled(source, 240);
+  try {
+    return await toUrl(canvas, 0.8);
+  } finally {
+    free(canvas);
+  }
+}
+
 async function createPage(file) {
   const url = URL.createObjectURL(file);
   try {
-    const img = await loadImage(url);
-    const scale = Math.min(1, 240 / Math.max(img.naturalWidth, img.naturalHeight));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
-    canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.8));
-    canvas.width = canvas.height = 0;
-    if (!blob) throw new Error("thumbnail");
-    return { file, url, thumbUrl: URL.createObjectURL(blob) };
+    const thumbUrl = await makeThumb(await loadImage(url));
+    return { file, url, thumbUrl, resultUrl: null, corners: FULL.map(([x, y]) => ({ x, y })), done: false };
   } catch (error) {
     URL.revokeObjectURL(url);
     throw error;
   }
 }
 
+// Chỉ tải OpenCV khi cần. Lỗi mạng trả về false, lần sau thử lại.
+function loadCV() {
+  cvReady = cvReady || new Promise((resolve) => {
+    const script = document.createElement("script");
+    const start = Date.now();
+    const fail = () => { cvReady = null; script.remove(); resolve(false); };
+    const check = () => {
+      if (window.cv && window.cv.Mat) resolve(true);
+      else if (Date.now() - start > 60000) fail();
+      else setTimeout(check, 100);
+    };
+    if (window.cv) return check();
+    script.src = OPENCV_URL;
+    script.async = true;
+    script.onerror = fail;
+    script.onload = check;
+    document.head.append(script);
+  });
+  return cvReady;
+}
+
+// Tự tính kích thước đầu ra từ 4 góc; gần tỷ lệ A4 thì lấy đúng A4.
+function outputSize(c) {
+  const len = (a, b) => Math.hypot(c[a].x - c[b].x, c[a].y - c[b].y);
+  let w = Math.max(len(KEYS[0], KEYS[1]), len(KEYS[3], KEYS[2]));
+  let h = Math.max(len(KEYS[0], KEYS[3]), len(KEYS[1], KEYS[2]));
+  const ratio = Math.max(w, h) / Math.min(w, h);
+  if (Math.abs(ratio / Math.SQRT2 - 1) < 0.06) {
+    if (h >= w) h = w * Math.SQRT2;
+    else w = h * Math.SQRT2;
+  }
+  const scale = Math.min(1, MAX_SIDE / Math.max(w, h));
+  return [Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale))];
+}
+
+// detect = true: tự tìm góc; false: dùng góc người dùng đã kéo.
+async function processPage(page, detect) {
+  const ready = await loadCV();
+  if (!pages.includes(page)) return;
+  if (!ready) {
+    $("note").textContent = "Không tải được bộ xử lý ảnh, đang giữ ảnh gốc. Kiểm tra mạng rồi kéo một góc để thử lại.";
+    return;
+  }
+  const canvas = drawScaled(await loadImage(page.url), MAX_SIDE);
+  let result = null;
+  try {
+    const { width, height } = canvas;
+    if (detect) {
+      const small = drawScaled(canvas, 800);
+      const mat = cv.imread(small);
+      try {
+        const found = scanner.findCorners(mat);
+        if (found) page.corners = KEYS.map((k) => ({ x: found[k].x / small.width, y: found[k].y / small.height }));
+        else $("note").textContent = `Trang ${pages.indexOf(page) + 1}: chưa nhận được góc, bấm "Sửa góc" để chỉnh tay.`;
+      } finally {
+        mat.delete();
+        free(small);
+      }
+    }
+    const isFull = page.corners.every((p, i) => p.x === FULL[i][0] && p.y === FULL[i][1]);
+    let resultUrl = null;
+    let thumbUrl;
+    if (isFull) {
+      thumbUrl = await makeThumb(canvas);
+    } else {
+      const corners = Object.fromEntries(KEYS.map((k, i) => [k, { x: page.corners[i].x * width, y: page.corners[i].y * height }]));
+      result = scanner.extractPaper(canvas, ...outputSize(corners), corners);
+      thumbUrl = await makeThumb(result);
+      resultUrl = await toUrl(result, 0.92);
+    }
+    // Trang có thể đã bị xóa trong lúc xử lý.
+    if (!pages.includes(page)) {
+      URL.revokeObjectURL(thumbUrl);
+      if (resultUrl) URL.revokeObjectURL(resultUrl);
+      return;
+    }
+    URL.revokeObjectURL(page.thumbUrl);
+    if (page.resultUrl) URL.revokeObjectURL(page.resultUrl);
+    Object.assign(page, { thumbUrl, resultUrl });
+  } finally {
+    free(canvas);
+    if (result) free(result);
+  }
+}
+
+async function runProcess(page, detect) {
+  if (!pages.includes(page)) return;
+  try {
+    await processPage(page, detect);
+  } catch (error) {
+    console.warn(error);
+    $("note").textContent = "Chưa xử lý được ảnh này. Bạn vẫn có thể sửa góc bằng tay.";
+  }
+  page.done = true;
+  render();
+}
+
 async function addFiles(files) {
   const failed = [];
   $("note").textContent = NOTE;
   for (const [i, file] of files.entries()) {
-    $("status").textContent = `Đang tải ảnh ${i + 1}/${files.length}…`;
+    $("status").textContent = `Đang xử lý ảnh ${i + 1}/${files.length}…`;
     try {
       const page = await createPage(file);
       pages.push(page);
       selected = selected || page;
       render();
+      await new Promise((resolve) => setTimeout(resolve, 30)); // cho giao diện kịp vẽ
+      await runProcess(page, true);
     } catch {
       failed.push(file.name);
     }
@@ -73,6 +201,7 @@ function button(text, label, onClick, disabled = false) {
 function release(page) {
   URL.revokeObjectURL(page.url);
   URL.revokeObjectURL(page.thumbUrl);
+  if (page.resultUrl) URL.revokeObjectURL(page.resultUrl);
 }
 
 function move(index, step) {
@@ -116,9 +245,93 @@ function render() {
     ? `Trang ${pages.indexOf(selected) + 1}/${pages.length}`
     : "Chưa có trang nào";
   preview.hidden = !selected;
-  if (selected) preview.src = selected.url;
+  if (selected) preview.src = selected.resultUrl || selected.url;
   else preview.removeAttribute("src");
+  renderEditor();
 }
+
+const handles = ["trên trái", "trên phải", "dưới phải", "dưới trái"].map((name, i) => {
+  const el = button("", `Góc ${name}`, () => {});
+  el.className = "handle";
+  let dragging = null;
+  let moved = false;
+  el.addEventListener("pointerdown", (event) => {
+    dragging = selected;
+    moved = false;
+    el.setPointerCapture(event.pointerId);
+  });
+  el.addEventListener("pointermove", (event) => {
+    if (!dragging || dragging !== selected) return;
+    const box = $("editor").getBoundingClientRect();
+    const clamp = (v) => Math.min(1, Math.max(0, v));
+    dragging.corners[i] = { x: clamp((event.clientX - box.left) / box.width), y: clamp((event.clientY - box.top) / box.height) };
+    moved = true;
+    drawCorners();
+  });
+  const end = () => {
+    const page = dragging;
+    dragging = null;
+    if (!page || !moved) return;
+    if (!isConvex(page.corners)) {
+      $("note").textContent = "4 góc đang bị chéo nhau, hãy kéo lại cho thành hình tứ giác.";
+      return;
+    }
+    $("note").textContent = NOTE;
+    queue = queue.then(() => runProcess(page, false));
+  };
+  el.addEventListener("pointerup", end);
+  el.addEventListener("pointercancel", end);
+  $("editor").append(el);
+  return el;
+});
+
+function isConvex(c) {
+  const turns = c.map((a, i) => {
+    const b = c[(i + 1) % 4];
+    const d = c[(i + 2) % 4];
+    return (b.x - a.x) * (d.y - b.y) - (b.y - a.y) * (d.x - b.x);
+  });
+  return turns.every((t) => t > 0) || turns.every((t) => t < 0);
+}
+
+function drawCorners() {
+  $("outline").setAttribute("points", selected.corners.map((p) => `${p.x},${p.y}`).join(" "));
+  selected.corners.forEach((p, i) => {
+    handles[i].style.left = `${p.x * 100}%`;
+    handles[i].style.top = `${p.y * 100}%`;
+  });
+}
+
+async function renderEditor() {
+  if (!selected) editing = false;
+  const show = editing && selected.done;
+  $("edit").disabled = !selected || !selected.done;
+  $("edit").textContent = editing ? "Xem kết quả" : "Sửa góc";
+  $("editor").hidden = !show;
+  preview.hidden = !selected || show;
+  if (!show) return;
+  const page = selected;
+  const source = $("source");
+  if (source.getAttribute("src") !== page.url) source.src = page.url;
+  try {
+    await source.decode();
+  } catch {
+    return;
+  }
+  if (page !== selected) return;
+  // Khung chỉnh góc khớp đúng tỷ lệ ảnh để tọa độ không bị lệch.
+  const stage = $("stage");
+  const scale = Math.min((stage.clientWidth - 32) / source.naturalWidth, (stage.clientHeight - 32) / source.naturalHeight);
+  $("editor").style.width = `${source.naturalWidth * scale}px`;
+  $("editor").style.height = `${source.naturalHeight * scale}px`;
+  drawCorners();
+}
+
+$("edit").addEventListener("click", () => {
+  editing = !editing;
+  render();
+});
+window.addEventListener("resize", renderEditor);
 
 $("file-input").addEventListener("change", (event) => {
   const files = [...event.target.files];

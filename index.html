@@ -26,15 +26,21 @@
       <div id="stage">
         <p id="empty" class="muted">Ảnh tài liệu sẽ xuất hiện tại đây. Bạn có thể chọn một hoặc nhiều ảnh cùng lúc.</p>
         <img id="preview" alt="Trang đang chọn" hidden />
+        <div id="editor" hidden>
+          <img id="source" alt="Ảnh gốc để chỉnh góc" draggable="false" />
+          <svg viewBox="0 0 1 1" preserveAspectRatio="none"><polygon id="outline" /></svg>
+        </div>
       </div>
       <ol id="pages" hidden></ol>
       <div class="row between">
         <button type="button" id="clear" class="btn blue" disabled>Xóa tất cả</button>
+        <button type="button" id="edit" class="btn plain" disabled>Sửa góc</button>
         <button type="button" id="theme" class="btn plain">Giao diện: Sáng</button>
       </div>
       <p id="note" class="muted small">Ảnh được xử lý trên thiết bị của bạn, không gửi lên máy chủ.</p>
     </section>
   </main>
+  <script src="jscanify.js"></script>
   <script src="script.js"></script>
 </body>
 
