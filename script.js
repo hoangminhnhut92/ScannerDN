@@ -13,7 +13,7 @@ let cvReady = null;
 const $ = (id) => document.getElementById(id);
 const list = $("pages");
 const preview = $("preview");
-const NOTE = `${$("note").textContent} Phiên bản 6.`;
+const NOTE = `${$("note").textContent} Phiên bản 7.`;
 $("note").textContent = NOTE;
 
 /* ===== Tải OpenCV khi cần ===== */
@@ -94,6 +94,64 @@ function toQuad(hull, keep) {
   return null;
 }
 
+// Tìm tứ giác theo đường viền (cách của phiên bản 5): tốt khi nền cũng sáng màu.
+function edgeQuad(src, keep) {
+  const gray = keep(new cv.Mat());
+  cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+  cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
+  const edges = keep(new cv.Mat());
+  cv.Canny(gray, edges, 50, 150);
+  cv.dilate(edges, edges, keep(cv.Mat.ones(3, 3, cv.CV_8U)));
+  const contours = keep(new cv.MatVector());
+  cv.findContours(edges, contours, keep(new cv.Mat()), cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
+  const total = src.cols * src.rows;
+  let best = null;
+  let bestArea = total * 0.15;
+  for (let i = 0; i < contours.size(); i++) {
+    const hull = keep(new cv.Mat());
+    cv.convexHull(keep(contours.get(i)), hull);
+    const approx = keep(new cv.Mat());
+    cv.approxPolyDP(hull, approx, 0.02 * cv.arcLength(hull, true), true);
+    if (approx.rows !== 4) continue;
+    const area = cv.contourArea(approx);
+    if (area > bestArea && area < total * 0.98) {
+      bestArea = area;
+      best = orderCorners([0, 1, 2, 3].map((k) => ({
+        x: approx.data32S[k * 2] / src.cols,
+        y: approx.data32S[k * 2 + 1] / src.rows,
+      })));
+    }
+  }
+  return best;
+}
+
+function inside(quad, x, y) {
+  return quad.every((a, i) => {
+    const b = quad[(i + 1) % 4];
+    return (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x) >= 0;
+  });
+}
+
+// Đúng khi vùng sáng (mask) đã lấn ra ngoài tờ giấy: phần dư so với
+// tứ giác đường viền có nhiều điểm tối (bàn phím, mặt bàn...).
+function spills(white, mask, edge) {
+  const inner = [];
+  const ring = [];
+  for (let y = 0; y < white.rows; y++) {
+    for (let x = 0; x < white.cols; x++) {
+      const u = x / white.cols;
+      const v = y / white.rows;
+      const value = white.data[y * white.cols + x];
+      if (inside(edge, u, v)) inner.push(value);
+      else if (inside(mask, u, v)) ring.push(value);
+    }
+  }
+  if (!inner.length || !ring.length) return false;
+  const limit = Uint8Array.from(inner).sort()[inner.length >> 1] * 0.7;
+  const dark = (values) => values.filter((v) => v < limit).length / values.length;
+  return dark(ring) > 0.25 && dark(inner) < 0.15;
+}
+
 // Trả về 4 góc theo tỷ lệ 0..1, hoặc null nếu không tìm được.
 function detectCorners(canvas) {
   const mats = [];
@@ -145,19 +203,14 @@ function detectCorners(canvas) {
       search(binary);
     }
 
-    // Dự phòng khi giấy và nền cùng sáng: dò theo đường viền.
-    if (!found.length) {
-      cv.Canny(white, binary, 30, 100);
-      cv.dilate(binary, binary, keep(cv.Mat.ones(3, 3, cv.CV_8U)));
-      search(binary);
-    }
-    if (!found.length) return null;
-    // Trong các ứng viên gần tốt nhất, lấy vùng lớn nhất để không cắt mất chữ ở mép.
+    const edge = edgeQuad(src, keep);
+    if (!found.length) return edge;
     const top = found.reduce((a, b) => (b.score > a.score ? b : a));
     const best = found
       .filter((c) => c.score >= top.score * 0.85 && c.solid >= top.solid - 0.03)
       .sort((a, b) => b.area - a.area)[0];
-    return orderCorners(best.corners);
+    const mask = orderCorners(best.corners);
+    return edge && spills(white, mask, edge) ? edge : mask;
   } finally {
     mats.forEach((mat) => mat.delete());
   }
