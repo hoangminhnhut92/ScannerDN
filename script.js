@@ -13,7 +13,7 @@ let cvReady = null;
 const $ = (id) => document.getElementById(id);
 const list = $("pages");
 const preview = $("preview");
-const NOTE = `${$("note").textContent} Phiên bản 5.`;
+const NOTE = `${$("note").textContent} Phiên bản 6.`;
 $("note").textContent = NOTE;
 
 /* ===== Tải OpenCV khi cần ===== */
@@ -82,50 +82,82 @@ function orderCorners(points) {
   return sorted.map((_, i) => sorted[(first + i) % 4]);
 }
 
+// Xấp xỉ bao lồi thành tứ giác, nới dần sai số để chịu được mép giấy cong.
+function toQuad(hull, keep) {
+  const perimeter = cv.arcLength(hull, true);
+  for (const e of [0.01, 0.015, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08]) {
+    const approx = keep(new cv.Mat());
+    cv.approxPolyDP(hull, approx, e * perimeter, true);
+    if (approx.rows === 4) return approx;
+    if (approx.rows < 4) break;
+  }
+  return null;
+}
+
 // Trả về 4 góc theo tỷ lệ 0..1, hoặc null nếu không tìm được.
 function detectCorners(canvas) {
   const mats = [];
   const keep = (mat) => { mats.push(mat); return mat; };
   try {
     const src = keep(cv.imread(canvas));
-    const gray = keep(new cv.Mat());
-    cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
-    cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
     const total = src.cols * src.rows;
-    const kernel = keep(cv.Mat.ones(3, 3, cv.CV_8U));
-    const passes = [
-      (out) => { cv.Canny(gray, out, 50, 150); cv.dilate(out, out, kernel); },
-      (out) => { cv.threshold(gray, out, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU); },
-    ];
 
-    for (const pass of passes) {
-      const binary = keep(new cv.Mat());
-      pass(binary);
+    // Kênh "độ trắng" = kênh màu thấp nhất: giấy sáng, nền có màu thì tối.
+    const white = keep(new cv.Mat(src.rows, src.cols, cv.CV_8UC1));
+    const rgba = src.data;
+    const out = white.data;
+    for (let i = 0; i < total; i++) out[i] = Math.min(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]);
+    cv.GaussianBlur(white, white, new cv.Size(5, 5), 0);
+
+    const found = [];
+    // Chấm điểm: tứ giác khít với vùng tìm được, vùng đặc và lớn.
+    const search = (binary) => {
       const contours = keep(new cv.MatVector());
       const hierarchy = keep(new cv.Mat());
       cv.findContours(binary, contours, hierarchy, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
-
-      let best = null;
-      let bestArea = total * 0.15;
       for (let i = 0; i < contours.size(); i++) {
         const contour = keep(contours.get(i));
+        if (cv.contourArea(contour) < total * 0.15) continue;
         const hull = keep(new cv.Mat());
         cv.convexHull(contour, hull);
-        const approx = keep(new cv.Mat());
-        cv.approxPolyDP(hull, approx, 0.02 * cv.arcLength(hull, true), true);
-        if (approx.rows !== 4) continue;
-        const area = cv.contourArea(approx);
-        if (area > bestArea && area < total * 0.98) {
-          bestArea = area;
-          best = [0, 1, 2, 3].map((k) => ({
-            x: approx.data32S[k * 2] / src.cols,
-            y: approx.data32S[k * 2 + 1] / src.rows,
-          }));
-        }
+        const quad = toQuad(hull, keep);
+        if (!quad) continue;
+        const area = cv.contourArea(quad);
+        if (area > total * 0.98) continue;
+        const hullArea = cv.contourArea(hull);
+        const fit = Math.min(area, hullArea) / Math.max(area, hullArea);
+        const solid = cv.contourArea(contour) / hullArea;
+        const score = fit ** 4 * solid ** 3 * Math.sqrt(area / total);
+        found.push({ score, area, solid, corners: [0, 1, 2, 3].map((k) => ({
+          x: quad.data32S[k * 2] / src.cols,
+          y: quad.data32S[k * 2 + 1] / src.rows,
+        })) });
       }
-      if (best) return orderCorners(best);
+    };
+
+    const kernel = keep(cv.Mat.ones(13, 13, cv.CV_8U));
+    const binary = keep(new cv.Mat());
+    const otsu = cv.threshold(white, binary, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU);
+    for (const offset of [0, 15, 22, 30]) {
+      cv.threshold(white, binary, otsu + offset, 255, cv.THRESH_BINARY);
+      cv.morphologyEx(binary, binary, cv.MORPH_CLOSE, kernel);
+      cv.morphologyEx(binary, binary, cv.MORPH_OPEN, kernel);
+      search(binary);
     }
-    return null;
+
+    // Dự phòng khi giấy và nền cùng sáng: dò theo đường viền.
+    if (!found.length) {
+      cv.Canny(white, binary, 30, 100);
+      cv.dilate(binary, binary, keep(cv.Mat.ones(3, 3, cv.CV_8U)));
+      search(binary);
+    }
+    if (!found.length) return null;
+    // Trong các ứng viên gần tốt nhất, lấy vùng lớn nhất để không cắt mất chữ ở mép.
+    const top = found.reduce((a, b) => (b.score > a.score ? b : a));
+    const best = found
+      .filter((c) => c.score >= top.score * 0.85 && c.solid >= top.solid - 0.03)
+      .sort((a, b) => b.area - a.area)[0];
+    return orderCorners(best.corners);
   } finally {
     mats.forEach((mat) => mat.delete());
   }
