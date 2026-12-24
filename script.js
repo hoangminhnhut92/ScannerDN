@@ -2,6 +2,7 @@
 
 // Mọi dữ liệu chỉ nằm trong RAM, không ghi vào bộ nhớ lâu dài.
 const OPENCV_URL = "https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0-release.1/dist/opencv.js";
+const MAX_SIDE = 4096; // giới hạn để điện thoại không hết bộ nhớ
 const pages = []; // { url, thumbUrl, resultUrl, corners, detected }
 let selected = null;
 let showOriginal = false;
@@ -12,7 +13,7 @@ let cvReady = null;
 const $ = (id) => document.getElementById(id);
 const list = $("pages");
 const preview = $("preview");
-const NOTE = `${$("note").textContent} Phiên bản 4.`;
+const NOTE = `${$("note").textContent} Phiên bản 5.`;
 $("note").textContent = NOTE;
 
 /* ===== Tải OpenCV khi cần ===== */
@@ -130,12 +131,34 @@ function detectCorners(canvas) {
   }
 }
 
-// Kích thước kết quả suy ra từ độ dài các cạnh.
+// Tỷ lệ rộng/cao thật của tờ giấy, có bù phối cảnh (Zhang & He, "Whiteboard scanning").
+// p: trên trái, trên phải, dưới phải, dưới trái. Giả định tâm ảnh là trục ống kính.
+function aspectRatio(p, imageWidth, imageHeight) {
+  const [m1, m2, m4, m3] = p.map((c) => [c.x - imageWidth / 2, c.y - imageHeight / 2, 1]);
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const k2 = dot(cross(m1, m4), m3) / dot(cross(m2, m4), m3);
+  const k3 = dot(cross(m1, m4), m2) / dot(cross(m3, m4), m2);
+  const n2 = m2.map((v, i) => k2 * v - m1[i]);
+  const n3 = m3.map((v, i) => k3 * v - m1[i]);
+  const long = Math.max(imageWidth, imageHeight);
+  let f = Math.sqrt(-(n2[0] * n3[0] + n2[1] * n3[1]) / (n2[2] * n3[2]));
+  // Ảnh gần chính diện không ước lượng được tiêu cự: dùng mức thường gặp của điện thoại.
+  if (!(f > long * 0.5 && f < long * 2)) f = long * 0.8;
+  const size = (n) => Math.hypot(n[0] / f, n[1] / f, n[2]);
+  return size(n2) / size(n3);
+}
+
+// Kích thước kết quả: đúng tỷ lệ và không thu nhỏ cạnh nào của tờ giấy.
 function warp(canvas, corners) {
   const p = corners.map((c) => ({ x: c.x * canvas.width, y: c.y * canvas.height }));
   const length = (a, b) => Math.hypot(p[a].x - p[b].x, p[a].y - p[b].y);
-  const width = Math.max(1, Math.round(Math.max(length(0, 1), length(3, 2))));
-  const height = Math.max(1, Math.round(Math.max(length(0, 3), length(1, 2))));
+  const ratio = aspectRatio(p, canvas.width, canvas.height);
+  let h = Math.max(length(0, 3), length(1, 2), Math.max(length(0, 1), length(3, 2)) / ratio);
+  const limit = Math.min(1, MAX_SIDE / Math.max(h, h * ratio));
+  h *= limit;
+  const width = Math.max(1, Math.round(h * ratio));
+  const height = Math.max(1, Math.round(h));
   const mats = [];
   const keep = (mat) => { mats.push(mat); return mat; };
   try {
@@ -145,7 +168,7 @@ function warp(canvas, corners) {
     const to = keep(cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, width, 0, width, height, 0, height]));
     const matrix = keep(cv.getPerspectiveTransform(from, to));
     cv.warpPerspective(src, dst, matrix, new cv.Size(width, height),
-      cv.INTER_LINEAR, cv.BORDER_REPLICATE, new cv.Scalar());
+      cv.INTER_CUBIC, cv.BORDER_REPLICATE, new cv.Scalar());
     const out = document.createElement("canvas");
     cv.imshow(out, dst);
     return out;
@@ -169,7 +192,7 @@ async function createPage(file) {
 }
 
 async function processPage(page) {
-  const source = toCanvas(await loadImage(page.url), 2000);
+  const source = toCanvas(await loadImage(page.url), MAX_SIDE);
   const small = toCanvas(source, 800);
   let result = null;
   let thumb = null;
@@ -180,7 +203,7 @@ async function processPage(page) {
     page.corners = corners || [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
     result = corners ? warp(source, page.corners) : source;
     thumb = toCanvas(result, 240);
-    const resultUrl = await toJpegUrl(result, 0.9);
+    const resultUrl = await toJpegUrl(result, 0.95);
     const thumbUrl = await toJpegUrl(thumb, 0.8);
     if (!pages.includes(page)) { // trang đã bị xóa trong lúc xử lý
       URL.revokeObjectURL(resultUrl);
