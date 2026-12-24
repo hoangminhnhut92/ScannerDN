@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ScannerDN - Quét tài liệu trên trình duyệt</title>
   <meta name="description" content="Quét tài liệu ngay trên thiết bị, ảnh không được gửi đi đâu." />
-  <link rel="stylesheet" href="index.css" />
+  <link rel="stylesheet" href="index.css?v=8" />
 </head>
 
 <body>
@@ -22,11 +22,21 @@
           <input type="file" id="file-input" accept="image/*" multiple />
         </label>
         <span id="count" class="muted">Chưa có trang nào</span>
+        <button type="button" id="edit" class="btn plain" hidden>Chỉnh góc</button>
+        <button type="button" id="rotate" class="btn plain" hidden>Xoay ↻</button>
         <button type="button" id="view" class="btn plain" hidden>Xem ảnh gốc</button>
       </div>
       <div id="stage">
         <p id="empty" class="muted">Ảnh tài liệu sẽ xuất hiện tại đây. Bạn có thể chọn một hoặc nhiều ảnh cùng lúc.</p>
         <img id="preview" alt="Trang đang chọn" hidden />
+        <svg id="crop" hidden><image /><polygon /><circle /><circle /><circle /><circle /></svg>
+        <svg id="lens" hidden><image /><polygon /><path /></svg>
+      </div>
+      <div id="editbar" class="row" hidden>
+        <button type="button" id="apply" class="btn blue">Áp dụng</button>
+        <button type="button" id="cancel" class="btn plain">Hủy</button>
+        <button type="button" id="auto" class="btn plain">Góc tự động</button>
+        <button type="button" id="full" class="btn plain">Toàn ảnh</button>
       </div>
       <ol id="pages" hidden></ol>
       <div class="row between">
@@ -36,7 +46,7 @@
       <p id="note" class="muted small">Ảnh được xử lý trên thiết bị của bạn, không gửi lên máy chủ.</p>
     </section>
   </main>
-  <script src="script.js?v=7"></script>
+  <script src="script.js?v=8"></script>
 </body>
 
 </html>

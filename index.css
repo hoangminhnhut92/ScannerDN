@@ -88,11 +88,17 @@ header p::before {
   #stage { height: 55vh; padding: 10px; }
 }
 
-#editor { position: relative; align-self: center; }
-#editor img, #editor svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-#outline { fill: rgba(37, 99, 235, 0.12); stroke: #2563eb; stroke-width: 2; vector-effect: non-scaling-stroke; }
-.handle {
-  position: absolute; width: 32px; height: 32px; margin: -16px 0 0 -16px; padding: 0;
-  border: 3px solid #2563eb; border-radius: 50%; background: rgba(255, 255, 255, 0.45);
-  cursor: grab; touch-action: none;
+/* Chỉnh góc */
+.row { flex-wrap: wrap; }
+#editbar { margin-bottom: 13px; }
+#stage { position: relative; }
+#crop { width: 100%; height: 100%; touch-action: none; cursor: crosshair; user-select: none; }
+#crop polygon, #lens polygon { fill: none; stroke: #2563eb; stroke-width: 2; vector-effect: non-scaling-stroke; }
+#crop circle { fill: rgba(37, 99, 235, 0.35); stroke: #fff; stroke-width: 2; vector-effect: non-scaling-stroke; }
+#crop.invalid polygon { stroke: #dc2626; }
+#lens {
+  position: absolute; top: 8px; left: 8px; width: 130px; height: 130px;
+  border: 2px solid #2563eb; border-radius: 50%; background: #000; pointer-events: none;
 }
+#lens.right { left: auto; right: 8px; }
+#lens path { stroke: #dc2626; stroke-width: 1; vector-effect: non-scaling-stroke; }

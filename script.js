@@ -13,7 +13,7 @@ let cvReady = null;
 const $ = (id) => document.getElementById(id);
 const list = $("pages");
 const preview = $("preview");
-const NOTE = `${$("note").textContent} Phiên bản 7.`;
+const NOTE = `${$("note").textContent} Phiên bản 8.`;
 $("note").textContent = NOTE;
 
 /* ===== Tải OpenCV khi cần ===== */
@@ -269,25 +269,41 @@ async function createPage(file) {
     const thumb = toCanvas(await loadImage(url), 240);
     const thumbUrl = await toJpegUrl(thumb, 0.8);
     freeCanvas(thumb);
-    return { url, thumbUrl, resultUrl: null, corners: null, detected: false };
+    return { url, thumbUrl, resultUrl: null, corners: null, auto: null, detected: false, rotation: 0 };
   } catch (error) {
     URL.revokeObjectURL(url);
     throw error;
   }
 }
 
-async function processPage(page) {
+const fullFrame = () => [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
+const isFull = (corners) => fullFrame().every((c, i) => c.x === corners[i].x && c.y === corners[i].y);
+
+function rotate(canvas, degrees) {
+  const out = document.createElement("canvas");
+  const side = degrees % 180 !== 0;
+  out.width = side ? canvas.height : canvas.width;
+  out.height = side ? canvas.width : canvas.height;
+  const ctx = out.getContext("2d");
+  ctx.translate(out.width / 2, out.height / 2);
+  ctx.rotate(degrees * Math.PI / 180);
+  ctx.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
+  return out;
+}
+
+// Dựng kết quả từ ảnh gốc + 4 góc + góc xoay, nên chỉnh nhiều lần không giảm chất lượng.
+async function renderPage(page) {
   const source = toCanvas(await loadImage(page.url), MAX_SIDE);
-  const small = toCanvas(source, 800);
-  let result = null;
-  let thumb = null;
+  const made = [source];
   try {
-    const corners = detectCorners(small);
-    page.detected = !!corners;
-    // Không tìm được: lấy 4 mép ảnh, sẽ kéo chỉnh tay ở giai đoạn 4.
-    page.corners = corners || [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }];
-    result = corners ? warp(source, page.corners) : source;
-    thumb = toCanvas(result, 240);
+    let result = source;
+    if (page.corners && !isFull(page.corners)) {
+      await loadOpenCV();
+      made.push(result = warp(source, page.corners));
+    }
+    if (page.rotation) made.push(result = rotate(result, page.rotation));
+    const thumb = toCanvas(result, 240);
+    made.push(thumb);
     const resultUrl = await toJpegUrl(result, 0.95);
     const thumbUrl = await toJpegUrl(thumb, 0.8);
     if (!pages.includes(page)) { // trang đã bị xóa trong lúc xử lý
@@ -296,11 +312,172 @@ async function processPage(page) {
       return;
     }
     URL.revokeObjectURL(page.thumbUrl);
+    if (page.resultUrl) URL.revokeObjectURL(page.resultUrl);
     Object.assign(page, { resultUrl, thumbUrl });
   } finally {
-    [source, small, result, thumb].forEach((c) => c && freeCanvas(c));
+    made.forEach(freeCanvas);
   }
 }
+
+async function processPage(page) {
+  const small = toCanvas(await loadImage(page.url), 800);
+  const corners = detectCorners(small);
+  freeCanvas(small);
+  page.auto = corners;
+  // Người dùng đã tự chỉnh trong lúc chờ thì giữ nguyên lựa chọn của họ.
+  if (!page.corners) {
+    page.corners = corners || fullFrame();
+    page.detected = !!corners;
+  }
+  await renderPage(page);
+}
+
+function update(page) {
+  queue = queue.then(async () => {
+    if (!pages.includes(page)) return;
+    $("status").textContent = "Đang xử lý…";
+    try {
+      await renderPage(page);
+      $("status").textContent = "Sẵn sàng";
+    } catch (error) {
+      console.error(error);
+      $("status").textContent = "Chưa xử lý được, hãy thử lại";
+    }
+    render();
+  });
+}
+
+/* ===== Chỉnh góc thủ công (CropShift) ===== */
+let editor = null; // { page, url, width, height, points, drag }
+
+async function openEditor() {
+  const page = selected;
+  const canvas = toCanvas(await loadImage(page.url), 2000);
+  const { width, height } = canvas;
+  const url = await toJpegUrl(canvas, 0.9);
+  freeCanvas(canvas);
+  if (selected !== page || editor) return URL.revokeObjectURL(url);
+  editor = { page, url, width, height, drag: null };
+  [$("crop"), $("lens")].forEach((svg) => {
+    const image = svg.querySelector("image");
+    image.setAttribute("href", url);
+    image.setAttribute("width", width);
+    image.setAttribute("height", height);
+  });
+  const margin = Math.max(width, height) * 0.04; // chừa chỗ cho nút góc ở sát mép
+  $("crop").setAttribute("viewBox", `${-margin} ${-margin} ${width + 2 * margin} ${height + 2 * margin}`);
+  setPoints(page.corners || fullFrame());
+  render();
+  drawCrop();
+}
+
+function closeEditor() {
+  if (!editor) return;
+  URL.revokeObjectURL(editor.url);
+  [$("crop"), $("lens")].forEach((svg) => svg.querySelector("image").removeAttribute("href"));
+  editor = null;
+  $("lens").setAttribute("hidden", "");
+}
+
+function setPoints(corners) {
+  editor.points = corners.map((c) => ({ x: c.x * editor.width, y: c.y * editor.height }));
+  drawCrop();
+}
+
+// Hợp lệ khi tứ giác lồi và đúng thứ tự góc.
+function isConvex(p) {
+  return p.every((a, i) => {
+    const b = p[(i + 1) % 4];
+    const c = p[(i + 2) % 4];
+    return (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) > 0;
+  });
+}
+
+function drawCrop() {
+  const svg = $("crop");
+  const matrix = svg.getScreenCTM();
+  const unit = matrix && matrix.a ? 1 / matrix.a : 1; // số đơn vị ảnh cho 1px màn hình
+  const list = editor.points.map((p) => `${p.x},${p.y}`).join(" ");
+  const valid = isConvex(editor.points);
+  svg.querySelector("polygon").setAttribute("points", list);
+  $("lens").querySelector("polygon").setAttribute("points", list);
+  svg.classList.toggle("invalid", !valid);
+  $("apply").disabled = !valid;
+  svg.querySelectorAll("circle").forEach((circle, i) => {
+    circle.setAttribute("cx", editor.points[i].x);
+    circle.setAttribute("cy", editor.points[i].y);
+    circle.setAttribute("r", 11 * unit);
+  });
+}
+
+function toImage(event) {
+  const matrix = $("crop").getScreenCTM().inverse();
+  return new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix);
+}
+
+function showLens(point) {
+  const lens = $("lens");
+  const size = Math.max(editor.width, editor.height) / 12;
+  lens.setAttribute("viewBox", `${point.x - size / 2} ${point.y - size / 2} ${size} ${size}`);
+  lens.querySelector("path").setAttribute("d",
+    `M${point.x - size / 2} ${point.y}h${size}M${point.x} ${point.y - size / 2}v${size}`);
+  lens.classList.toggle("right", point.x < editor.width / 2); // tránh che góc đang kéo
+  lens.removeAttribute("hidden");
+}
+
+$("crop").addEventListener("pointerdown", (event) => {
+  if (!editor) return;
+  const at = toImage(event);
+  const distance = (p) => Math.hypot(p.x - at.x, p.y - at.y);
+  const index = editor.points.reduce((best, p, i) =>
+    (distance(p) < distance(editor.points[best]) ? i : best), 0);
+  const point = editor.points[index];
+  if (distance(point) * $("crop").getScreenCTM().a > 60) return;
+  // Giữ khoảng lệch để ngón tay không nhảy góc đi.
+  editor.drag = { index, id: event.pointerId, dx: point.x - at.x, dy: point.y - at.y };
+  $("crop").setPointerCapture(event.pointerId);
+  showLens(point);
+});
+
+$("crop").addEventListener("pointermove", (event) => {
+  const drag = editor && editor.drag;
+  if (!drag || drag.id !== event.pointerId) return;
+  const at = toImage(event);
+  const point = {
+    x: Math.min(editor.width, Math.max(0, at.x + drag.dx)),
+    y: Math.min(editor.height, Math.max(0, at.y + drag.dy)),
+  };
+  editor.points[drag.index] = point;
+  drawCrop();
+  showLens(point);
+});
+
+["pointerup", "pointercancel"].forEach((type) => $("crop").addEventListener(type, () => {
+  if (editor) editor.drag = null;
+  $("lens").setAttribute("hidden", "");
+}));
+
+window.addEventListener("resize", () => editor && drawCrop());
+
+$("edit").addEventListener("click", openEditor);
+$("cancel").addEventListener("click", () => { closeEditor(); render(); });
+$("full").addEventListener("click", () => setPoints(fullFrame()));
+$("auto").addEventListener("click", () => setPoints(editor.page.auto));
+$("rotate").addEventListener("click", () => {
+  const page = selected;
+  page.rotation = (page.rotation + 90) % 360;
+  showOriginal = false;
+  update(page);
+});
+$("apply").addEventListener("click", () => {
+  const { page, points, width, height } = editor;
+  page.corners = points.map((p) => ({ x: p.x / width, y: p.y / height }));
+  page.detected = true;
+  showOriginal = false;
+  closeEditor();
+  render();
+  update(page);
+});
 
 async function addFiles(files, mySession) {
   const failed = [];
@@ -357,6 +534,7 @@ function release(page) {
 }
 
 function select(page) {
+  if (editor && editor.page !== page) closeEditor();
   selected = page;
   showOriginal = false;
   render();
@@ -405,9 +583,13 @@ function render() {
     if (selected.resultUrl && !selected.detected) info += " · Không nhận được góc, giữ ảnh gốc";
   }
   $("count").textContent = info;
-  $("view").hidden = !(selected && selected.resultUrl && selected.detected);
+  $("view").hidden = !(selected && selected.resultUrl) || !!editor;
+  $("edit").hidden = $("rotate").hidden = !selected || !!editor;
+  $("editbar").hidden = !editor;
+  $("crop").toggleAttribute("hidden", !editor);
+  if (editor) $("auto").disabled = !editor.page.auto;
   $("view").textContent = showOriginal ? "Xem kết quả" : "Xem ảnh gốc";
-  preview.hidden = !selected;
+  preview.hidden = !selected || !!editor;
   if (selected) preview.src = (!showOriginal && selected.resultUrl) || selected.url;
   else preview.removeAttribute("src");
 }
