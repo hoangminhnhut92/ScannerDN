@@ -102,3 +102,9 @@ header p::before {
 }
 #lens.right { left: auto; right: 8px; }
 #lens path { stroke: #dc2626; stroke-width: 1; vector-effect: non-scaling-stroke; }
+
+/* Chỉnh màu */
+#colorbar { margin-top: 12px; }
+#colorbar input { position: static; opacity: 1; width: auto; height: auto; vertical-align: middle; accent-color: #2563eb; }
+#colorbar select { font: inherit; padding: 6px; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+#colorbar [aria-pressed="true"] { background: #2563eb; border-color: #2563eb; color: #fff; }

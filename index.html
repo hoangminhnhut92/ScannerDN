@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ScannerDN - Quét tài liệu trên trình duyệt</title>
   <meta name="description" content="Quét tài liệu ngay trên thiết bị, ảnh không được gửi đi đâu." />
-  <link rel="stylesheet" href="index.css?v=8" />
+  <link rel="stylesheet" href="index.css?v=9" />
 </head>
 
 <body>
@@ -23,8 +23,23 @@
         </label>
         <span id="count" class="muted">Chưa có trang nào</span>
         <button type="button" id="edit" class="btn plain" hidden>Chỉnh góc</button>
+        <button type="button" id="color" class="btn plain" aria-controls="colorbar" hidden>Chỉnh màu</button>
         <button type="button" id="rotate" class="btn plain" hidden>Xoay ↻</button>
         <button type="button" id="view" class="btn plain" hidden>Xem ảnh gốc</button>
+      </div>
+      <div id="colorbar" class="row" hidden>
+        <button type="button" id="color-original" class="btn plain">Màu gốc</button>
+        <button type="button" id="color-document" class="btn plain">Tài liệu</button>
+        <div id="color-options" class="row">
+          <label>Cường độ <input type="range" id="strength" min="0" max="100" step="5" /> <span id="strength-value"></span></label>
+          <label><input type="checkbox" id="texture" /> Giữ vân giấy</label>
+          <label>Chế độ <select id="mode">
+            <option value="auto">Tự động</option>
+            <option value="print">Văn bản in</option>
+            <option value="notebook">Sổ viết tay</option>
+          </select></label>
+        </div>
+        <button type="button" id="color-all" class="btn plain">Áp dụng cho mọi trang</button>
       </div>
       <div id="stage">
         <p id="empty" class="muted">Ảnh tài liệu sẽ xuất hiện tại đây. Bạn có thể chọn một hoặc nhiều ảnh cùng lúc.</p>
@@ -46,7 +61,8 @@
       <p id="note" class="muted small">Ảnh được xử lý trên thiết bị của bạn, không gửi lên máy chủ.</p>
     </section>
   </main>
-  <script src="script.js?v=8"></script>
+  <script src="color.js?v=9"></script>
+  <script src="script.js?v=9"></script>
 </body>
 
 </html>

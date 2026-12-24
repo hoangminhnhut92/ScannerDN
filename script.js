@@ -13,7 +13,7 @@ let cvReady = null;
 const $ = (id) => document.getElementById(id);
 const list = $("pages");
 const preview = $("preview");
-const NOTE = `${$("note").textContent} Phiên bản 8.`;
+const NOTE = `${$("note").textContent} Phiên bản 9.`;
 $("note").textContent = NOTE;
 
 /* ===== Tải OpenCV khi cần ===== */
@@ -269,7 +269,8 @@ async function createPage(file) {
     const thumb = toCanvas(await loadImage(url), 240);
     const thumbUrl = await toJpegUrl(thumb, 0.8);
     freeCanvas(thumb);
-    return { url, thumbUrl, resultUrl: null, corners: null, auto: null, detected: false, rotation: 0 };
+    return { url, thumbUrl, resultUrl: null, corners: null, auto: null, detected: false, rotation: 0,
+      color: { type: "original", strength: 0.8, texture: false, mode: "auto" } };
   } catch (error) {
     URL.revokeObjectURL(url);
     throw error;
@@ -300,6 +301,10 @@ async function renderPage(page) {
     if (page.corners && !isFull(page.corners)) {
       await loadOpenCV();
       made.push(result = warp(source, page.corners));
+    }
+    if (page.color.type === "document") {
+      await loadOpenCV();
+      made.push(result = enhanceDocument(result, page.color));
     }
     if (page.rotation) made.push(result = rotate(result, page.rotation));
     const thumb = toCanvas(result, 240);
@@ -584,7 +589,8 @@ function render() {
   }
   $("count").textContent = info;
   $("view").hidden = !(selected && selected.resultUrl) || !!editor;
-  $("edit").hidden = $("rotate").hidden = !selected || !!editor;
+  $("edit").hidden = $("color").hidden = $("rotate").hidden = !selected || !!editor;
+  renderColorBar();
   $("editbar").hidden = !editor;
   $("crop").toggleAttribute("hidden", !editor);
   if (editor) $("auto").disabled = !editor.page.auto;
@@ -593,6 +599,44 @@ function render() {
   if (selected) preview.src = (!showOriginal && selected.resultUrl) || selected.url;
   else preview.removeAttribute("src");
 }
+
+/* ===== Chỉnh màu ===== */
+let colorOpen = false;
+
+function renderColorBar() {
+  $("colorbar").hidden = !(colorOpen && selected && !editor);
+  $("color").setAttribute("aria-expanded", colorOpen);
+  if (!selected) return;
+  const { type, strength, texture, mode } = selected.color;
+  $("color-original").setAttribute("aria-pressed", type === "original");
+  $("color-document").setAttribute("aria-pressed", type === "document");
+  $("color-options").hidden = type !== "document";
+  $("strength").value = Math.round(strength * 100);
+  $("strength-value").textContent = `${$("strength").value}%`;
+  $("texture").checked = texture;
+  $("mode").value = mode;
+}
+
+function setColor(changes) {
+  Object.assign(selected.color, changes);
+  showOriginal = false;
+  render();
+  update(selected);
+}
+
+$("color").addEventListener("click", () => { colorOpen = !colorOpen; render(); });
+$("color-original").addEventListener("click", () => setColor({ type: "original" }));
+$("color-document").addEventListener("click", () => setColor({ type: "document" }));
+$("strength").addEventListener("input", (e) => { $("strength-value").textContent = `${e.target.value}%`; });
+$("strength").addEventListener("change", (e) => setColor({ strength: e.target.value / 100 }));
+$("texture").addEventListener("change", (e) => setColor({ texture: e.target.checked }));
+$("mode").addEventListener("change", (e) => setColor({ mode: e.target.value }));
+$("color-all").addEventListener("click", () => {
+  pages.filter((page) => page !== selected).forEach((page) => {
+    page.color = { ...selected.color };
+    update(page);
+  });
+});
 
 $("file-input").addEventListener("change", (event) => {
   const files = [...event.target.files];
