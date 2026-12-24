@@ -165,6 +165,7 @@ h1 { font-size: 21px; font-weight: 750; line-height: 31.5px; letter-spacing: -0.
 header p { display: inline-flex; align-items: center; gap: 8px; }
 header p::before { flex: none; margin-right: 0; background: #9ca3af; }
 </style>
+  <script>try { document.documentElement.dataset.theme = localStorage.getItem("scannerdn-theme") || "light"; } catch {}</script>
 </head>
 
 <body>
@@ -1089,11 +1090,16 @@ function render() {
   else preview.removeAttribute("src");
 }
 
-// Không lưu lựa chọn giao diện: tải lại trang sẽ về giao diện Sáng.
-$("theme").addEventListener("click", () => {
-  const dark = document.documentElement.dataset.theme !== "dark";
+// Lưu lựa chọn giao diện để tải lại trang vẫn giữ.
+function setTheme(dark) {
   document.documentElement.dataset.theme = dark ? "dark" : "light";
   $("theme").textContent = `Giao diện: ${dark ? "Tối" : "Sáng"}`;
+}
+setTheme(document.documentElement.dataset.theme === "dark");
+$("theme").addEventListener("click", () => {
+  const dark = document.documentElement.dataset.theme !== "dark";
+  setTheme(dark);
+  try { localStorage.setItem("scannerdn-theme", dark ? "dark" : "light"); } catch {}
 });
 
 render();
