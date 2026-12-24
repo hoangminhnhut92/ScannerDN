@@ -48,7 +48,7 @@ header p::before {
 .plain { background: var(--card); border-color: var(--line); color: var(--text); font-size: 13px; }
 .btn:disabled { opacity: 0.45; cursor: default; }
 .btn:focus-within, button:focus-visible { outline: 3px solid #93b4fb; }
-.row input[type="file"] { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.row input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 
 #stage {
   display: flex;
@@ -102,10 +102,3 @@ header p::before {
 }
 #lens.right { left: auto; right: 8px; }
 #lens path { stroke: #dc2626; stroke-width: 1; vector-effect: non-scaling-stroke; }
-
-/* Cài đặt */
-#settings { margin-top: 14px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 12px; }
-#settings summary { font-weight: 600; cursor: pointer; }
-#settings .row { margin-top: 12px; }
-#settings label { display: flex; align-items: center; gap: 8px; color: var(--muted); }
-#settings select { padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); font: inherit; }

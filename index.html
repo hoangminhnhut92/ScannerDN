@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ScannerDN - Quét tài liệu trên trình duyệt</title>
   <meta name="description" content="Quét tài liệu ngay trên thiết bị, ảnh không được gửi đi đâu." />
-  <link rel="stylesheet" href="index.css?v=9" />
+  <link rel="stylesheet" href="index.css?v=8" />
 </head>
 
 <body>
@@ -43,28 +43,10 @@
         <button type="button" id="clear" class="btn blue" disabled>Xóa tất cả</button>
         <button type="button" id="theme" class="btn plain">Giao diện: Sáng</button>
       </div>
-      <details id="settings">
-        <summary>Cài đặt</summary>
-        <div class="row">
-          <label>Bộ lọc
-            <select id="filter">
-              <option value="original">Gốc</option>
-              <option value="clean">Làm sạch nền</option>
-              <option value="gray">Xám</option>
-              <option value="bw">Đen trắng</option>
-            </select>
-          </label>
-          <label>Mức lọc <input type="range" id="level" min="0" max="100" /></label>
-          <label>Độ sáng <input type="range" id="bright" min="-50" max="50" /></label>
-          <label>Tương phản <input type="range" id="contrast" min="-50" max="50" /></label>
-          <button type="button" id="all" class="btn plain">Áp dụng cho tất cả trang</button>
-          <button type="button" id="reset" class="btn plain">Đặt lại</button>
-        </div>
-      </details>
       <p id="note" class="muted small">Ảnh được xử lý trên thiết bị của bạn, không gửi lên máy chủ.</p>
     </section>
   </main>
-  <script src="script.js?v=9"></script>
+  <script src="script.js?v=8"></script>
 </body>
 
 </html>
