@@ -1,8 +1,8 @@
 "use strict";
-// Màu "Tài liệu": làm phẳng nền → levels mềm → CLAHE + làm nét trên kênh L.
+// Màu "Tài liệu": làm phẳng nền → levels mềm → làm nét nhẹ (một lượt duyệt).
 const COLOR_PRESETS = {
-  print: { black: 0.10, white: 0.90, clahe: 0.35, sharp: 0.45 },
-  notebook: { black: 0.04, white: 0.97, clahe: 0.15, sharp: 0.25 }, // tránh lộ chữ mặt sau
+  print: { black: 0.10, white: 0.90, sharp: 0.45 },
+  notebook: { black: 0.04, white: 0.97, sharp: 0.25 }, // tránh lộ chữ mặt sau
 };
 
 // Ước lượng nền trên ảnh thu nhỏ, đồng thời đoán loại trang cho chế độ tự động.
@@ -11,6 +11,7 @@ function estimateBackground(rgb, keep) {
   const small = keep(new cv.Mat());
   cv.resize(rgb, small, new cv.Size(Math.max(1, Math.round(rgb.cols * scale)),
     Math.max(1, Math.round(rgb.rows * scale))), 0, 0, cv.INTER_AREA);
+  cv.cvtColor(small, small, cv.COLOR_RGBA2RGB);
   const odd = (ratio) => Math.max(3, Math.round(small.cols * ratio) | 1);
   const kernel = keep(cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(odd(0.03), odd(0.03))));
   const bg = keep(new cv.Mat());
@@ -45,49 +46,33 @@ function enhanceDocument(canvas, { strength, texture, mode }) {
   const keep = (mat) => { mats.push(mat); return mat; };
   try {
     const src = keep(cv.imread(canvas));
-    const rgb = keep(new cv.Mat());
-    cv.cvtColor(src, rgb, cv.COLOR_RGBA2RGB);
-    const { full, dense } = estimateBackground(rgb, keep);
+    const { full, dense } = estimateBackground(src, keep);
     const preset = COLOR_PRESETS[mode === "auto" ? (dense ? "notebook" : "print") : mode];
     const white = Math.min(1, preset.white + (texture ? 0.05 : 0));
-
-    // Bảng tra cho tỷ lệ ảnh/nền (chia theo từng kênh nên cũng cân bằng trắng).
     const lut = new Uint8ClampedArray(512);
     for (let i = 0; i < 512; i++) {
       const t = Math.min(1, Math.max(0, (i / 255 - preset.black) / (white - preset.black)));
       lut[i] = 255 * (0.75 * t + 0.25 * t * t * (3 - 2 * t));
     }
-    const data = rgb.data;
+
+    const { cols, rows } = src;
+    const data = new Uint8ClampedArray(src.data.buffer, src.data.byteOffset, src.data.length);
     const back = full.data;
-    for (let i = 0; i < data.length; i++) {
-      data[i] = lut[Math.min(511, (data[i] * 255 / Math.max(1, back[i])) | 0)];
-    }
-
-    const lab = keep(new cv.Mat());
-    cv.cvtColor(rgb, lab, cv.COLOR_RGB2Lab);
-    const planes = keep(new cv.MatVector());
-    cv.split(lab, planes);
-    const light = keep(planes.get(0));
-    const local = keep(new cv.Mat());
-    const clahe = new cv.CLAHE(1.5, new cv.Size(8, 8));
-    try { clahe.apply(light, local); } finally { clahe.delete(); }
-    const blur = keep(new cv.Mat());
-    cv.GaussianBlur(light, blur, new cv.Size(0, 0), 1);
-    const L = light.data;
-    for (let i = 0; i < L.length; i++) {
-      const value = L[i];
-      const detail = value - blur.data[i];
-      let out = value;
-      if (value < 225) out += preset.clahe * (local.data[i] - value); // chỉ tác động vùng mực
-      if (Math.abs(detail) > 4) out += preset.sharp * detail; // không khuếch đại nhiễu giấy
-      lab.data[i * 3] = Math.min(255, Math.max(0, Math.round(out)));
-    }
-    cv.cvtColor(lab, rgb, cv.COLOR_Lab2RGB);
-
-    // Trộn với ảnh gốc theo cường độ.
-    const pixels = src.data;
-    for (let i = 0, j = 0; i < pixels.length; i += 4, j += 3) {
-      for (let c = 0; c < 3; c++) pixels[i + c] += Math.round((rgb.data[j + c] - pixels[i + c]) * strength);
+    const green = new Uint8Array(cols * rows); // bản sao để làm nét
+    for (let i = 0; i < green.length; i++) green[i] = data[i * 4 + 1];
+    for (let i = 0, y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++, i++) {
+        let detail = 0;
+        if (x && y && x < cols - 1 && y < rows - 1) {
+          detail = green[i] - (green[i - 1] + green[i + 1] + green[i - cols] + green[i + cols]) / 4;
+        }
+        const boost = detail > 5 || detail < -5 ? preset.sharp * detail : 0;
+        for (let c = 0; c < 3; c++) {
+          const value = data[i * 4 + c];
+          const flat = lut[Math.min(511, (value * 255 / (back[i * 3 + c] || 1)) | 0)] + boost;
+          data[i * 4 + c] = value + (flat - value) * strength; // mảng kẹp tự giới hạn 0..255
+        }
+      }
     }
     const result = document.createElement("canvas");
     cv.imshow(result, src);

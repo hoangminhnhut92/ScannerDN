@@ -6,7 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ScannerDN - Quét tài liệu trên trình duyệt</title>
   <meta name="description" content="Quét tài liệu ngay trên thiết bị, ảnh không được gửi đi đâu." />
-  <link rel="stylesheet" href="index.css?v=9" />
+  <link rel="stylesheet" href="index.css?v=12" />
 </head>
 
 <body>
@@ -26,6 +26,7 @@
         <button type="button" id="color" class="btn plain" aria-controls="colorbar" hidden>Chỉnh màu</button>
         <button type="button" id="rotate" class="btn plain" hidden>Xoay ↻</button>
         <button type="button" id="view" class="btn plain" hidden>Xem ảnh gốc</button>
+        <button type="button" id="export" class="btn blue" aria-controls="exportbar" hidden>Xuất file</button>
       </div>
       <div id="colorbar" class="row" hidden>
         <button type="button" id="color-original" class="btn plain">Màu gốc</button>
@@ -40,6 +41,15 @@
           </select></label>
         </div>
         <button type="button" id="color-all" class="btn plain">Áp dụng cho mọi trang</button>
+      </div>
+      <div id="exportbar" class="row" hidden>
+        <label>Ảnh <select id="scope">
+          <option value="one">Trang đang chọn</option>
+          <option value="all">Tất cả trang</option>
+        </select></label>
+        <button type="button" id="export-jpg" class="btn plain">Tải JPG</button>
+        <button type="button" id="export-png" class="btn plain">Tải PNG</button>
+        <button type="button" id="export-pdf" class="btn red">Tải PDF (tất cả trang)</button>
       </div>
       <div id="stage">
         <p id="empty" class="muted">Ảnh tài liệu sẽ xuất hiện tại đây. Bạn có thể chọn một hoặc nhiều ảnh cùng lúc.</p>
@@ -61,8 +71,9 @@
       <p id="note" class="muted small">Ảnh được xử lý trên thiết bị của bạn, không gửi lên máy chủ.</p>
     </section>
   </main>
-  <script src="color.js?v=9"></script>
-  <script src="script.js?v=9"></script>
+  <script src="color.js?v=12"></script>
+  <script src="script.js?v=12"></script>
+  <script src="export.js?v=12"></script>
 </body>
 
 </html>

@@ -13,7 +13,7 @@ let cvReady = null;
 const $ = (id) => document.getElementById(id);
 const list = $("pages");
 const preview = $("preview");
-const NOTE = `${$("note").textContent} Phiên bản 9.`;
+const NOTE = `${$("note").textContent} Phiên bản 12.`;
 $("note").textContent = NOTE;
 
 /* ===== Tải OpenCV khi cần ===== */
@@ -269,7 +269,7 @@ async function createPage(file) {
     const thumb = toCanvas(await loadImage(url), 240);
     const thumbUrl = await toJpegUrl(thumb, 0.8);
     freeCanvas(thumb);
-    return { url, thumbUrl, resultUrl: null, corners: null, auto: null, detected: false, rotation: 0,
+    return { url, thumbUrl, resultUrl: null, corners: null, auto: null, detected: false, rotation: 0, cache: new Map(),
       color: { type: "original", strength: 0.8, texture: false, mode: "auto" } };
   } catch (error) {
     URL.revokeObjectURL(url);
@@ -292,33 +292,83 @@ function rotate(canvas, degrees) {
   return out;
 }
 
-// Dựng kết quả từ ảnh gốc + 4 góc + góc xoay, nên chỉnh nhiều lần không giảm chất lượng.
-async function renderPage(page) {
-  const source = toCanvas(await loadImage(page.url), MAX_SIDE);
-  const made = [source];
-  try {
-    let result = source;
+// Lưu sẵn ảnh đã nắn của vài trang gần nhất, để đổi màu/xoay không phải giải mã và nắn lại.
+const OUTPUT_SIDE = 2200; // khoảng 190 DPI với giấy A4
+const bases = new Map(); // page -> { key, canvas }
+
+function dropBase(page) {
+  const entry = bases.get(page);
+  if (entry) freeCanvas(entry.canvas);
+  bases.delete(page);
+}
+
+async function getBase(page) {
+  const key = JSON.stringify(page.corners);
+  let entry = bases.get(page);
+  if (entry && entry.key === key) {
+    bases.delete(page); // đưa về cuối hàng
+  } else {
+    dropBase(page);
+    let canvas = toCanvas(await loadImage(page.url), 2800);
     if (page.corners && !isFull(page.corners)) {
       await loadOpenCV();
-      made.push(result = warp(source, page.corners));
+      const flat = warp(canvas, page.corners);
+      freeCanvas(canvas);
+      canvas = flat;
     }
-    if (page.color.type === "document") {
+    entry = { key, canvas: toCanvas(canvas, OUTPUT_SIDE) };
+    freeCanvas(canvas);
+  }
+  bases.set(page, entry);
+  if (bases.size > 3) dropBase(bases.keys().next().value);
+  return entry.canvas;
+}
+
+// Kết quả đã dựng được giữ lại theo từng tổ hợp góc + xoay + màu.
+const MAX_VARIANTS = 4;
+const variantKey = ({ corners, rotation, color }) => JSON.stringify([corners, rotation,
+  color.type === "document" ? [color.strength, color.texture, color.mode] : "original"]);
+
+function showVariant(page, key, entry) {
+  const cached = [...page.cache.values()].some((v) => v.thumbUrl === page.thumbUrl);
+  if (!cached) URL.revokeObjectURL(page.thumbUrl); // ảnh nhỏ tạo lúc nhập
+  page.cache.delete(key); // đưa về cuối hàng
+  page.cache.set(key, entry);
+  Object.assign(page, entry);
+  if (page.cache.size > MAX_VARIANTS) {
+    const [oldKey, old] = page.cache.entries().next().value;
+    URL.revokeObjectURL(old.resultUrl);
+    URL.revokeObjectURL(old.thumbUrl);
+    page.cache.delete(oldKey);
+  }
+}
+
+// Luôn dựng từ ảnh đã nắn, nên chỉnh nhiều lần không giảm chất lượng.
+async function renderPage(page) {
+  const key = variantKey(page);
+  const hit = page.cache.get(key);
+  if (hit) return showVariant(page, key, hit);
+  const color = { ...page.color };
+  const { rotation } = page;
+  const made = [];
+  try {
+    let result = await getBase(page);
+    if (color.type === "document") {
       await loadOpenCV();
-      made.push(result = enhanceDocument(result, page.color));
+      made.push(result = enhanceDocument(result, color));
     }
-    if (page.rotation) made.push(result = rotate(result, page.rotation));
+    if (rotation) made.push(result = rotate(result, rotation));
     const thumb = toCanvas(result, 240);
     made.push(thumb);
-    const resultUrl = await toJpegUrl(result, 0.95);
+    const resultUrl = await toJpegUrl(result, 0.9);
     const thumbUrl = await toJpegUrl(thumb, 0.8);
     if (!pages.includes(page)) { // trang đã bị xóa trong lúc xử lý
+      dropBase(page);
       URL.revokeObjectURL(resultUrl);
       URL.revokeObjectURL(thumbUrl);
       return;
     }
-    URL.revokeObjectURL(page.thumbUrl);
-    if (page.resultUrl) URL.revokeObjectURL(page.resultUrl);
-    Object.assign(page, { resultUrl, thumbUrl });
+    showVariant(page, key, { resultUrl, thumbUrl });
   } finally {
     made.forEach(freeCanvas);
   }
@@ -340,10 +390,14 @@ async function processPage(page) {
 function update(page) {
   queue = queue.then(async () => {
     if (!pages.includes(page)) return;
-    $("status").textContent = "Đang xử lý…";
+    if (!page.cache.has(variantKey(page))) {
+      $("status").textContent = "Đang xử lý…";
+      await new Promise((resolve) => setTimeout(resolve, 20)); // cho chữ "Đang xử lý" kịp hiện
+    }
+    const started = performance.now();
     try {
       await renderPage(page);
-      $("status").textContent = "Sẵn sàng";
+      $("status").textContent = `Xong (${Math.round(performance.now() - started)} ms)`;
     } catch (error) {
       console.error(error);
       $("status").textContent = "Chưa xử lý được, hãy thử lại";
@@ -535,7 +589,8 @@ function button(text, label, onClick, disabled = false) {
 }
 
 function release(page) {
-  [page.url, page.thumbUrl, page.resultUrl].forEach((u) => u && URL.revokeObjectURL(u));
+  dropBase(page);
+  [page.url, page.thumbUrl, ...[...page.cache.values()].flatMap((v) => [v.resultUrl, v.thumbUrl])].forEach((u) => u && URL.revokeObjectURL(u));
 }
 
 function select(page) {
@@ -591,6 +646,7 @@ function render() {
   $("view").hidden = !(selected && selected.resultUrl) || !!editor;
   $("edit").hidden = $("color").hidden = $("rotate").hidden = !selected || !!editor;
   renderColorBar();
+  renderExportBar();
   $("editbar").hidden = !editor;
   $("crop").toggleAttribute("hidden", !editor);
   if (editor) $("auto").disabled = !editor.page.auto;

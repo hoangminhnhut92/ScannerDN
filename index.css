@@ -108,3 +108,7 @@ header p::before {
 #colorbar input { position: static; opacity: 1; width: auto; height: auto; vertical-align: middle; accent-color: #2563eb; }
 #colorbar select { font: inherit; padding: 6px; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
 #colorbar [aria-pressed="true"] { background: #2563eb; border-color: #2563eb; color: #fff; }
+
+/* Xuất file */
+#exportbar { margin-top: 12px; }
+#exportbar select { font: inherit; padding: 6px; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
