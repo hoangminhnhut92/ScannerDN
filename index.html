@@ -164,6 +164,30 @@ h1 { font-size: 21px; font-weight: 750; line-height: 31.5px; letter-spacing: -0.
 /* v18: chấm trạng thái canh giữa chữ như mẫu */
 header p { display: inline-flex; align-items: center; gap: 8px; }
 header p::before { flex: none; margin-right: 0; background: #9ca3af; }
+
+/* v20: bố cục 6 nút */
+.slot { position: relative; }
+.row .btn.drop { position: absolute; top: 50px; left: 0; z-index: 5; }
+#color { border-color: #2563eb; box-shadow: 0 0 0 1px #2563eb; }
+#color:disabled { border-color: var(--line); box-shadow: none; }
+#tools.open { padding-bottom: 50px; }
+#stage.blank { cursor: pointer; }
+#plus { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); color: #dc2626; font-size: 72px; line-height: 1; font-weight: 300; }
+#stage.blank #plus { display: block; }
+.add { width: 116px; height: 116px; background: none; border: 0; color: #dc2626; font-size: 56px; font-weight: 300; cursor: pointer; }
+@media (max-width: 650px) {
+  #tools { display: grid; grid-template-columns: repeat(3, 1fr); }
+  .row .btn { width: 100%; font-size: 13px; }
+  .row .btn.end { grid-column: 3; justify-self: end; }
+  #tools.open { padding-bottom: 0; }
+}
+
+/* v21: nút thả xuống trùng khít với nút ở hàng dưới (cao 42 + cách 10 = 52) */
+.slot { height: 42px; }
+.slot > .btn:not(.drop) { display: flex; }
+.row .btn.drop { top: 52px; }
+#tools.open { padding-bottom: 52px; }
+@media (max-width: 650px) { #tools.open { padding-bottom: 0; } }
 </style>
   <script>try { document.documentElement.dataset.theme = localStorage.getItem("scannerdn-theme") || "light"; } catch {}</script>
 </head>
@@ -177,35 +201,22 @@ header p::before { flex: none; margin-right: 0; background: #9ca3af; }
     <section id="card">
       <div id="stage">
         <p id="empty" class="muted">Ảnh tài liệu sẽ xuất hiện tại đây. Chọn một hoặc nhiều ảnh, hoặc kéo thả ảnh vào đây.</p>
+        <span id="plus" aria-hidden="true">+</span>
         <img id="preview" alt="Trang đang chọn" draggable="false" hidden />
         <svg id="crop" hidden><image /><polygon /><circle /><circle /><circle /><circle /></svg>
         <svg id="lens" hidden><image /><polygon /><path /></svg>
       </div>
       <ol id="pages" hidden></ol>
-      <div class="row">
-        <label class="btn red">
-          + Chọn ảnh
-          <input type="file" id="file-input" accept="image/*" multiple />
-        </label>
-        <button type="button" id="edit" class="btn plain">Chỉnh góc</button>
-        <button type="button" id="color" class="btn plain">Chỉnh màu</button>
-        <button type="button" id="rotate" class="btn plain icon" aria-label="Xoay" title="Xoay">↻</button>
-        <button type="button" id="export" class="btn blue">Xuất file</button>
-        <button type="button" id="theme" class="btn plain end">Giao diện: Sáng</button>
-      </div>
-      <div id="editbar" class="row sub" hidden>
-        <button type="button" id="auto" class="btn plain">Góc tự động</button>
-        <button type="button" id="apply" class="btn blue">Áp dụng</button>
-      </div>
-      <div id="colorbar" class="row sub" hidden>
-        <button type="button" id="color-original" class="btn plain">Màu gốc</button>
-        <button type="button" id="color-document" class="btn plain">Tài liệu</button>
+      <div id="tools" class="row">
+        <div class="slot"><button type="button" id="edit" class="btn plain">Chỉnh góc</button><button type="button" id="auto" class="btn plain drop" hidden>Góc tự động</button></div>
+        <div class="slot"><button type="button" id="color" class="btn plain">Màu gốc ▾</button><button type="button" id="color-other" class="btn plain drop" hidden>Tài liệu</button></div>
         <button type="button" id="color-all" class="btn blue">Áp dụng tất cả</button>
-      </div>
-      <div id="exportbar" class="row sub" hidden>
+        <button type="button" id="rotate" class="btn plain icon" aria-label="Xoay" title="Xoay">↻</button>
         <button type="button" id="export-png" class="btn plain">Tải PNG</button>
         <button type="button" id="export-pdf" class="btn plain">Tải PDF</button>
+        <button type="button" id="theme" class="btn plain end">Giao diện: Sáng</button>
       </div>
+      <input type="file" id="file-input" accept="image/*" multiple hidden />
       <p id="note" class="muted small"></p>
     </section>
   </main>
@@ -783,7 +794,6 @@ function drawCrop() {
   svg.querySelector("polygon").setAttribute("points", list);
   $("lens").querySelector("polygon").setAttribute("points", list);
   svg.classList.toggle("invalid", !valid);
-  $("apply").disabled = !valid;
   svg.querySelectorAll("circle").forEach((circle, i) => {
     circle.setAttribute("cx", editor.points[i].x);
     circle.setAttribute("cy", editor.points[i].y);
@@ -885,7 +895,7 @@ async function addFiles(files, mySession) {
 window.addEventListener("resize", () => editor && drawCrop());
 
 /* ===== Thanh công cụ ===== */
-let panel = null; // "color" | "export"
+let colorMenu = false; // danh sách chọn màu đang mở
 
 // Đang chỉnh góc mà làm thao tác khác thì tự áp dụng (góc không hợp lệ thì giữ góc cũ).
 function commit() {
@@ -904,31 +914,49 @@ function commit() {
 
 $("edit").addEventListener("click", () => {
   if (editor) return commit();
-  panel = null;
+  colorMenu = false;
   openEditor();
 });
 $("auto").addEventListener("click", () => setPoints(editor.page.auto));
-$("apply").addEventListener("click", commit);
 $("rotate").addEventListener("click", () => {
   commit();
   selected.rotation = (selected.rotation + 90) % 360;
   update(selected);
 });
-["color", "export"].forEach((name) => $(name).addEventListener("click", () => {
+// Màu: nút trên là lựa chọn hiện tại, nút thả xuống là lựa chọn còn lại.
+const COLOR_NAMES = { original: "Màu gốc", document: "Tài liệu" };
+const otherColor = () => (selected.color.type === "original" ? "document" : "original");
+
+$("color").addEventListener("click", () => {
   const wasEditing = !!editor;
   commit();
-  panel = panel === name && !wasEditing ? null : name;
+  colorMenu = wasEditing || !colorMenu;
   render();
-}));
-["original", "document"].forEach((type) => $(`color-${type}`).addEventListener("click", () => {
-  selected.color.type = type;
+});
+$("color-other").addEventListener("click", () => {
+  selected.color.type = otherColor();
+  colorMenu = false;
   render();
   update(selected);
+});
+$("color-all").addEventListener("click", () => {
+  commit();
+  colorMenu = false;
+  pages.forEach((page) => {
+    page.color = { ...selected.color };
+    update(page);
+  });
+  render();
+});
+// Nạp trước export.js nên góc được áp dụng trước khi xuất file.
+["rotate", "export-png", "export-pdf"].forEach((id) => $(id).addEventListener("click", () => {
+  colorMenu = false;
+  commit();
+  render();
 }));
-$("color-all").addEventListener("click", () => pages.forEach((page) => {
-  page.color = { ...selected.color };
-  update(page);
-}));
+
+// Chưa có ảnh: nhấn bất kỳ đâu trong khu vực xem để chọn ảnh.
+$("stage").addEventListener("click", () => { if (!pages.length) $("file-input").click(); });
 
 function addPicked(files) {
   if (!files.length) return;
@@ -948,6 +976,7 @@ $("stage").addEventListener("drop", (event) =>
 
 /* ===== Chuyển ảnh: phím mũi tên, vuốt ===== */
 function select(page) {
+  colorMenu = false;
   commit();
   selected = page;
   render();
@@ -1001,7 +1030,7 @@ window.addEventListener("pointermove", (event) => {
   const { item } = drag;
   const center = (el) => { const box = el.getBoundingClientRect(); return box.left + box.width / 2; };
   while (item.previousSibling && event.clientX < center(item.previousSibling)) item.after(item.previousSibling);
-  while (item.nextSibling && event.clientX > center(item.nextSibling)) item.before(item.nextSibling);
+  while (item.nextSibling?.page && event.clientX > center(item.nextSibling)) item.before(item.nextSibling);
   const box = list.getBoundingClientRect();
   if (event.clientX < box.left + 30) list.scrollLeft -= 10;
   if (event.clientX > box.right - 30) list.scrollLeft += 10;
@@ -1013,7 +1042,7 @@ window.addEventListener("pointermove", (event) => {
   const { active } = drag;
   drag = null;
   if (!active) return;
-  pages.splice(0, pages.length, ...[...list.children].map((li) => li.page));
+  pages.splice(0, pages.length, ...[...list.children].map((li) => li.page).filter(Boolean));
   justDragged = true;
   setTimeout(() => { justDragged = false; });
   render();
@@ -1065,25 +1094,37 @@ function makeItem(page, i) {
   return item;
 }
 
+function makeAddItem() {
+  const item = document.createElement("li");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "add";
+  button.textContent = "+";
+  button.setAttribute("aria-label", "Thêm ảnh");
+  button.addEventListener("click", () => $("file-input").click());
+  item.append(button);
+  return item;
+}
+
 function render() {
   if (!drag?.active) {
     const scroll = list.scrollLeft;
-    list.replaceChildren(...pages.map(makeItem));
+    list.replaceChildren(...pages.map(makeItem), makeAddItem());
     list.scrollLeft = scroll;
   }
   list.hidden = !pages.length;
   $("empty").hidden = !!selected;
-  ["edit", "color", "rotate", "export"].forEach((id) => { $(id).disabled = !selected; });
-  const open = selected && !editor ? panel : null;
+  ["edit", "color", "color-all", "rotate", "export-png", "export-pdf"].forEach((id) => { $(id).disabled = !selected; });
+  $("stage").classList.toggle("blank", !pages.length);
   $("edit").classList.toggle("active", !!editor);
-  ["color", "export"].forEach((name) => {
-    $(name).classList.toggle("active", open === name);
-    $(`${name}bar`).hidden = open !== name;
-  });
-  $("editbar").hidden = !editor;
+  $("auto").hidden = !editor;
   if (editor) $("auto").disabled = !editor.page.auto;
-  if (selected) ["original", "document"].forEach((type) =>
-    $(`color-${type}`).setAttribute("aria-pressed", selected.color.type === type));
+  const menu = colorMenu && !!selected && !editor;
+  $("color-other").hidden = !menu;
+  $("color").setAttribute("aria-expanded", menu);
+  $("color").textContent = `${COLOR_NAMES[selected?.color.type || "original"]} ▾`;
+  if (selected) $("color-other").textContent = COLOR_NAMES[otherColor()];
+  $("tools").classList.toggle("open", menu || !!editor);
   $("crop").toggleAttribute("hidden", !editor);
   preview.hidden = !selected || !!editor;
   if (selected) preview.src = selected.resultUrl || selected.url;

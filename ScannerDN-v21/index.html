@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="vi">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ScannerDN - Quét tài liệu trên trình duyệt</title>
+  <meta name="description" content="Quét tài liệu ngay trên thiết bị, ảnh không được gửi đi đâu." />
+  <link rel="stylesheet" href="index.css?v=21" />
+  <script>try { document.documentElement.dataset.theme = localStorage.getItem("scannerdn-theme") || "light"; } catch {}</script>
+</head>
+
+<body>
+  <main>
+    <header>
+      <h1>ScannerDN</h1>
+      <p id="status" role="status">Sẵn sàng</p>
+    </header>
+    <section id="card">
+      <div id="stage">
+        <p id="empty" class="muted">Ảnh tài liệu sẽ xuất hiện tại đây. Chọn một hoặc nhiều ảnh, hoặc kéo thả ảnh vào đây.</p>
+        <span id="plus" aria-hidden="true">+</span>
+        <img id="preview" alt="Trang đang chọn" draggable="false" hidden />
+        <svg id="crop" hidden><image /><polygon /><circle /><circle /><circle /><circle /></svg>
+        <svg id="lens" hidden><image /><polygon /><path /></svg>
+      </div>
+      <ol id="pages" hidden></ol>
+      <div id="tools" class="row">
+        <div class="slot"><button type="button" id="edit" class="btn plain">Chỉnh góc</button><button type="button" id="auto" class="btn plain drop" hidden>Góc tự động</button></div>
+        <div class="slot"><button type="button" id="color" class="btn plain">Màu gốc ▾</button><button type="button" id="color-other" class="btn plain drop" hidden>Tài liệu</button></div>
+        <button type="button" id="color-all" class="btn blue">Áp dụng tất cả</button>
+        <button type="button" id="rotate" class="btn plain icon" aria-label="Xoay" title="Xoay">↻</button>
+        <button type="button" id="export-png" class="btn plain">Tải PNG</button>
+        <button type="button" id="export-pdf" class="btn plain">Tải PDF</button>
+        <button type="button" id="theme" class="btn plain end">Giao diện: Sáng</button>
+      </div>
+      <input type="file" id="file-input" accept="image/*" multiple hidden />
+      <p id="note" class="muted small"></p>
+    </section>
+  </main>
+  <script src="color.js?v=20"></script>
+  <script src="script.js?v=20"></script>
+  <script src="export.js?v=20"></script>
+</body>
+
+</html>
